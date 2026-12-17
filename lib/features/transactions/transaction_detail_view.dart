@@ -3,207 +3,473 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:bookkeeping_app/app/providers.dart';
 import 'package:bookkeeping_app/app/theme/app_colors.dart';
-import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
+import 'package:bookkeeping_app/core/constants/app_strings.dart';
 import 'package:bookkeeping_app/core/formatting/date_formatter.dart';
+import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
 import 'package:bookkeeping_app/core/widgets/app_button.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
+import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
+import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
+import 'package:bookkeeping_app/core/widgets/error_state.dart';
+import 'package:bookkeeping_app/core/widgets/loading_state.dart';
+import 'package:bookkeeping_app/domain/entities/friend.dart';
+import 'package:bookkeeping_app/domain/entities/transaction.dart';
+import 'package:bookkeeping_app/features/transactions/widgets/transaction_category_utils.dart';
 
-class TransactionDetailView extends ConsumerWidget {
+class TransactionDetailView extends ConsumerStatefulWidget {
   final String transactionId;
 
   const TransactionDetailView({super.key, required this.transactionId});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final transactionsAsync = ref.watch(transactionsListProvider);
+  ConsumerState<TransactionDetailView> createState() =>
+      _TransactionDetailViewState();
+}
+
+class _TransactionDetailViewState extends ConsumerState<TransactionDetailView> {
+  bool _isMutating = false;
+
+  void _navigate(BuildContext context, String location) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(location);
+    }
+  }
+
+  void _goBack(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null && router.canPop()) {
+      router.pop();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else if (router != null) {
+      router.go('/transactions');
+    }
+  }
+
+  Future<void> _toggleSettled(Transaction tx) async {
+    if (_isMutating) return;
+    setState(() => _isMutating = true);
+    try {
+      final notifier = ref.read(allTransactionsProvider.notifier);
+      if (tx.isSettled) {
+        await notifier.unsettleTransaction(tx.id);
+      } else {
+        await notifier.settleTransaction(tx.id);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              tx.isSettled
+                  ? 'Transaction marked as active'
+                  : 'Transaction marked as settled',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to update status: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  Future<void> _deleteTransaction(Transaction tx) async {
+    if (_isMutating) return;
+
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete Transaction',
+      message:
+          'Are you sure you want to delete "${tx.description}"? This action cannot be undone.',
+      confirmLabel: AppStrings.delete,
+      isDestructive: true,
+      icon: Icons.delete_outline_rounded,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _isMutating = true);
+    try {
+      await ref.read(allTransactionsProvider.notifier).deleteTransaction(tx.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Transaction deleted')));
+        _goBack(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to delete transaction: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final transactionsAsync = ref.watch(allTransactionsProvider);
     final friendsAsync = ref.watch(friendsListProvider);
     final prefs = ref.watch(preferencesStateProvider);
+
+    final currentTx = transactionsAsync.maybeWhen(
+      data: (txs) {
+        for (final tx in txs) {
+          if (tx.id == widget.transactionId) return tx;
+        }
+        return null;
+      },
+      orElse: () => null,
+    );
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Transaction Details'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            tooltip: 'Edit Transaction',
-            onPressed: () => context.push('/transactions/edit/$transactionId'),
-          ),
+          if (currentTx != null)
+            IconButton(
+              key: const Key('tx_detail_edit_icon'),
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: 'Edit Transaction',
+              onPressed: () =>
+                  _navigate(context, '/transactions/edit/${currentTx.id}'),
+            ),
         ],
       ),
-      body: transactionsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error: $err')),
-        data: (txs) {
-          final tx = txs.cast().firstWhere(
-            (t) => t.id == transactionId,
-            orElse: () => null,
-          );
+      body: SafeArea(
+        child: transactionsAsync.when(
+          loading: () => const LoadingState(message: 'Loading transaction...'),
+          error: (err, _) => ErrorState(
+            message: 'Could not load transaction details: $err',
+            onRetry: () => ref.invalidate(allTransactionsProvider),
+          ),
+          data: (txs) {
+            Transaction? tx;
+            for (final candidate in txs) {
+              if (candidate.id == widget.transactionId) {
+                tx = candidate;
+                break;
+              }
+            }
 
-          if (tx == null) {
-            return Center(
+            if (tx == null) {
+              return EmptyStateView(
+                icon: Icons.receipt_long_outlined,
+                title: 'Transaction not found',
+                message: 'This transaction may have been deleted or the link is invalid.',
+                actionLabel: AppStrings.goBack,
+                onAction: () => _goBack(context),
+              );
+            }
+
+            final resolvedTx = tx;
+            Friend? friend;
+            final friendsList = friendsAsync.value;
+            if (friendsList != null) {
+              for (final candidate in friendsList) {
+                if (candidate.id == resolvedTx.friendId) {
+                  friend = candidate;
+                  break;
+                }
+              }
+            }
+
+            final friendName = friend?.name ?? 'Unknown Friend';
+            final initials =
+                friend?.initials ??
+                (friendName.isNotEmpty ? friendName[0] : '?');
+            final statusColor = resolvedTx.isSettled
+                ? AppColors.textSecondary(context)
+                : (resolvedTx.isDebt
+                      ? AppColors.debtForeground(context)
+                      : AppColors.creditForeground(context));
+            final statusBg = resolvedTx.isSettled
+                ? AppColors.neutralSurface(context)
+                : (resolvedTx.isDebt
+                      ? AppColors.debtSurface(context)
+                      : AppColors.creditSurface(context));
+            final statusText = resolvedTx.isSettled
+                ? 'Settled'
+                : (resolvedTx.isDebt
+                      ? 'You owe $friendName'
+                      : '$friendName owes you');
+
+            final formattedAmount = MoneyFormatter.format(
+              resolvedTx.amountMinor,
+              currencyCode: prefs.currencyCode,
+              symbol: prefs.currencySymbol,
+            );
+
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.error_outline, size: 64, color: Colors.grey),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Transaction not found',
-                    style: TextStyle(fontSize: 18),
+                  // Amount Hero Card
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
+                    child: Column(
+                      children: [
+                        AvatarBadge(initials: initials, radius: 26),
+                        const SizedBox(height: 8),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formattedAmount,
+                            style: TextStyle(
+                              fontSize: 34,
+                              fontWeight: FontWeight.w800,
+                              color: statusColor,
+                              decoration: resolvedTx.isSettled
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: statusBg,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                resolvedTx.isSettled
+                                    ? Icons.check_circle_outline_rounded
+                                    : (resolvedTx.isDebt
+                                          ? Icons.arrow_downward_rounded
+                                          : Icons.arrow_upward_rounded),
+                                size: 16,
+                                color: statusColor,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  statusText,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: statusColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => context.pop(),
-                    child: const Text('Go Back'),
+                  const SizedBox(height: 12),
+
+                  // Details Card
+                  AppCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 4,
+                    ),
+                    child: Column(
+                      children: [
+                        _DetailRow(
+                          key: const Key('tx_detail_friend_row'),
+                          icon: Icons.person_outline_rounded,
+                          label: 'Friend',
+                          value: friendName,
+                          onTap: () => _navigate(
+                            context,
+                            '/friends/detail/${resolvedTx.friendId}',
+                          ),
+                        ),
+                        const Divider(),
+                        _DetailRow(
+                          icon: Icons.description_outlined,
+                          label: 'Description',
+                          value: resolvedTx.description,
+                        ),
+                        const Divider(),
+                        _DetailRow(
+                          icon: TransactionCategoryUtils.iconFor(
+                            resolvedTx.category,
+                          ),
+                          label: 'Category',
+                          value: resolvedTx.category,
+                        ),
+                        const Divider(),
+                        _DetailRow(
+                          icon: Icons.calendar_today_outlined,
+                          label: 'Date & Time',
+                          value: DateFormatter.formatDateTime(
+                            resolvedTx.date,
+                            format: prefs.dateFormatPreference,
+                          ),
+                        ),
+                        if (resolvedTx.notes != null &&
+                            resolvedTx.notes!.trim().isNotEmpty) ...[
+                          const Divider(),
+                          _DetailRow(
+                            icon: Icons.sticky_note_2_outlined,
+                            label: 'Notes',
+                            value: resolvedTx.notes!,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Action Buttons
+                  if (!resolvedTx.isSettled)
+                    AppButton(
+                      key: const Key('tx_detail_settle_button'),
+                      label: 'Mark as Settled',
+                      icon: Icons.check_circle_outline_rounded,
+                      isLoading: _isMutating,
+                      onPressed: () => _toggleSettled(resolvedTx),
+                    )
+                  else
+                    AppButton(
+                      key: const Key('tx_detail_unsettle_button'),
+                      label: 'Mark as Active',
+                      icon: Icons.undo_rounded,
+                      variant: AppButtonVariant.secondary,
+                      isLoading: _isMutating,
+                      onPressed: () => _toggleSettled(resolvedTx),
+                    ),
+                  const SizedBox(height: 12),
+                  AppButton(
+                    key: const Key('tx_detail_edit_button'),
+                    label: 'Edit Transaction',
+                    icon: Icons.edit_outlined,
+                    variant: AppButtonVariant.outline,
+                    onPressed: _isMutating
+                        ? null
+                        : () => _navigate(
+                            context,
+                            '/transactions/edit/${resolvedTx.id}',
+                          ),
+                  ),
+                  const SizedBox(height: 12),
+                  AppButton(
+                    key: const Key('tx_detail_delete_button'),
+                    label: 'Delete Transaction',
+                    icon: Icons.delete_outline_rounded,
+                    variant: AppButtonVariant.danger,
+                    isLoading: _isMutating,
+                    onPressed: () => _deleteTransaction(resolvedTx),
                   ),
                 ],
               ),
             );
-          }
-
-          final friend = friendsAsync.maybeWhen(
-            data: (list) => list.cast().firstWhere(
-              (f) => f.id == tx.friendId,
-              orElse: () => null,
-            ),
-            orElse: () => null,
-          );
-
-          final friendName = friend?.name ?? 'Friend';
-
-          return ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              // Amount Hero Display
-              Center(
-                child: Column(
-                  children: [
-                    AvatarBadge(
-                      initials: friendName.isNotEmpty ? friendName[0] : '?',
-                      radius: 32,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      friendName,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      MoneyFormatter.format(
-                        tx.amountMinor,
-                        currencyCode: prefs.currencyCode,
-                        symbol: prefs.currencySymbol,
-                      ),
-                      style: TextStyle(
-                        fontSize: 36,
-                        fontWeight: FontWeight.w800,
-                        color: tx.isDebt ? AppColors.debt : AppColors.credit,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      tx.isSettled
-                          ? 'Settled'
-                          : (tx.isDebt
-                                ? 'You owe $friendName'
-                                : '$friendName owes you'),
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: tx.isSettled
-                            ? Colors.grey
-                            : (tx.isDebt ? AppColors.debt : AppColors.credit),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Detail Details Card
-              AppCard(
-                child: Column(
-                  children: [
-                    _buildRow('Description', tx.description),
-                    const Divider(),
-                    _buildRow('Category', tx.category),
-                    const Divider(),
-                    _buildRow('Date', DateFormatter.formatFull(tx.date)),
-                    if (tx.notes != null) ...[
-                      const Divider(),
-                      _buildRow('Notes', tx.notes!),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Actions: Settle / Delete
-              if (!tx.isSettled) ...[
-                AppButton(
-                  label: 'Mark as Settled',
-                  icon: Icons.check_circle_outline,
-                  onPressed: () async {
-                    await ref
-                        .read(transactionsListProvider.notifier)
-                        .settleTransaction(tx.id);
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Transaction marked as settled'),
-                        ),
-                      );
-                      if (Navigator.of(context).canPop()) {
-                        Navigator.of(context).pop();
-                      }
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-              ],
-              AppButton(
-                label: 'Delete Transaction',
-                icon: Icons.delete_outline,
-                variant: AppButtonVariant.danger,
-                onPressed: () async {
-                  await ref
-                      .read(transactionsListProvider.notifier)
-                      .deleteTransaction(tx.id);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Transaction deleted')),
-                    );
-                    if (Navigator.of(context).canPop()) {
-                      Navigator.of(context).pop();
-                    }
-                  }
-                },
-              ),
-            ],
-          );
-        },
+          },
+        ),
       ),
     );
   }
+}
 
-  Widget _buildRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: const TextStyle(color: Colors.grey, fontSize: 14)),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+class _DetailRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+  final VoidCallback? onTap;
+
+  const _DetailRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(
+                  alpha: AppColors.isDark(context) ? 0.2 : 0.12,
+                ),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                icon,
+                size: 18,
+                color: AppColors.isDark(context)
+                    ? AppColors.primaryLight
+                    : AppColors.primaryDark,
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.textSecondary(context),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onTap != null)
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textSecondary(context),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (onTap == null) return content;
+
+    return Semantics(
+      button: true,
+      label: '$label: $value',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: content,
       ),
     );
   }
