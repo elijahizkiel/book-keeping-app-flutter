@@ -165,15 +165,17 @@ class FilterCriteria {
     bool clearFriendId = false,
     bool clearCategory = false,
     bool clearCustomDates = false,
+    bool clearCustomStartDate = false,
+    bool clearCustomEndDate = false,
   }) {
     return FilterCriteria(
       searchQuery: searchQuery ?? this.searchQuery,
       directionFilter: directionFilter ?? this.directionFilter,
       dateRangeFilter: dateRangeFilter ?? this.dateRangeFilter,
-      customStartDate: clearCustomDates
+      customStartDate: (clearCustomDates || clearCustomStartDate)
           ? null
           : (customStartDate ?? this.customStartDate),
-      customEndDate: clearCustomDates
+      customEndDate: (clearCustomDates || clearCustomEndDate)
           ? null
           : (customEndDate ?? this.customEndDate),
       friendId: clearFriendId ? null : (friendId ?? this.friendId),

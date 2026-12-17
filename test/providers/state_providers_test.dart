@@ -174,6 +174,43 @@ void main() {
       expect(container.read(balanceSummaryProvider), equals(baselineSummary));
     });
 
+    test('TransactionFilterNotifier.setCustomDateRange clears nullable bounds when null is passed', () {
+      final filterNotifier = container.read(transactionFilterProvider.notifier);
+
+      filterNotifier.setCustomDateRange(
+        DateTime(2026, 1, 1),
+        DateTime(2026, 1, 31),
+      );
+      expect(
+        container.read(transactionFilterProvider).customStartDate,
+        equals(DateTime(2026, 1, 1)),
+      );
+      expect(
+        container.read(transactionFilterProvider).customEndDate,
+        equals(DateTime(2026, 1, 31)),
+      );
+
+      // Passing null for end clears previous customEndDate
+      filterNotifier.setCustomDateRange(DateTime(2026, 2, 1), null);
+      expect(
+        container.read(transactionFilterProvider).customStartDate,
+        equals(DateTime(2026, 2, 1)),
+      );
+      expect(container.read(transactionFilterProvider).customEndDate, isNull);
+
+      // Reset both, then passing null for start clears previous customStartDate
+      filterNotifier.setCustomDateRange(
+        DateTime(2026, 1, 1),
+        DateTime(2026, 1, 31),
+      );
+      filterNotifier.setCustomDateRange(null, DateTime(2026, 2, 28));
+      expect(container.read(transactionFilterProvider).customStartDate, isNull);
+      expect(
+        container.read(transactionFilterProvider).customEndDate,
+        equals(DateTime(2026, 2, 28)),
+      );
+    });
+
     test('transactionsListProvider filters by friend name and sorts via TransactionSortOption', () async {
       await container.read(friendsListProvider.future);
       await container.read(allTransactionsProvider.future);

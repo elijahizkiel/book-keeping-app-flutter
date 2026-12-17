@@ -50,5 +50,21 @@ void main() {
       expect(m2 > m1, isTrue);
       expect(Money(1500) == m1, isTrue);
     });
+
+    test('rejects 64-bit integer multiplication overflow with ValidationFailure("Amount is too large")', () {
+      for (final overflowInput in ['184467440737095517', '92233720368547759']) {
+        expect(
+          () => Money.parse(overflowInput),
+          throwsA(
+            isA<ValidationFailure>().having(
+              (e) => e.message,
+              'message',
+              equals('Amount is too large'),
+            ),
+          ),
+          reason: 'Expected overflow failure for $overflowInput',
+        );
+      }
+    });
   });
 }

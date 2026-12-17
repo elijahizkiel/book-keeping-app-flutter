@@ -282,6 +282,8 @@ class TransactionFilterNotifier extends Notifier<FilterCriteria> {
       dateRangeFilter: DateRangeFilter.custom,
       customStartDate: start,
       customEndDate: end,
+      clearCustomStartDate: start == null,
+      clearCustomEndDate: end == null,
     );
   }
 

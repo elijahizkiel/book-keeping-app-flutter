@@ -607,7 +607,7 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                 _navigate(context, '/transactions/edit/${tx.id}');
                 return false;
               }
-              return showConfirmDialog(
+              final confirmed = await showConfirmDialog(
                 context,
                 title: 'Delete Transaction',
                 message:
@@ -616,8 +616,8 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                 isDestructive: true,
                 icon: Icons.delete_outline_rounded,
               );
-            },
-            onDismissed: (_) async {
+              if (!confirmed) return false;
+
               try {
                 await ref
                     .read(transactionsListProvider.notifier)
@@ -627,14 +627,19 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                     const SnackBar(content: Text('Transaction deleted')),
                   );
                 }
-              } catch (e) {
+                return true;
+              } catch (error) {
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Failed to delete transaction: $e')),
+                    SnackBar(
+                      content: Text('Failed to delete transaction: $error'),
+                    ),
                   );
                 }
+                return false;
               }
             },
+            onDismissed: (_) {},
             child: ActivityTile(
               title: tx.description,
               subtitle: friendName,

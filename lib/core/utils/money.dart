@@ -34,6 +34,10 @@ class Money {
       fraction = int.parse(fracStr);
     }
 
+    if (whole > (0x7FFFFFFFFFFFFFFF - fraction) ~/ 100) {
+      throw const ValidationFailure('Amount is too large');
+    }
+
     final totalMinor = (whole * 100) + fraction;
     if (totalMinor <= 0) {
       throw const ValidationFailure('Amount must be greater than zero');

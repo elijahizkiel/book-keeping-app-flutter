@@ -15,6 +15,16 @@ import 'package:bookkeeping_app/features/transactions/transactions_view.dart';
 import '../fixtures/sample_data.dart';
 import '../helpers/fake_preferences_repository.dart';
 
+class _FailingDeleteTransactionsRepository
+    extends InMemoryTransactionsRepository {
+  _FailingDeleteTransactionsRepository({super.initial});
+
+  @override
+  Future<void> deleteTransaction(String id) async {
+    throw const StorageFailure('Disk write failed');
+  }
+}
+
 class _FakeExportWriter implements ExportWriter {
   final bool shouldFail;
   String? lastFileName;
@@ -316,6 +326,62 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'TransactionsView swipe-to-delete failure shows error snackbar and keeps Dismissible tree healthy on rebuild',
+    (tester) async {
+      final friendsRepo = InMemoryFriendsRepository(
+        initial: SampleData.friends,
+      );
+      final txRepo = _FailingDeleteTransactionsRepository(
+        initial: [SampleData.tx1Credit],
+      );
+      final fakePrefs = FakePreferencesRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(txRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: const MaterialApp(home: TransactionsView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.drag(
+        find.byKey(const ValueKey('tx_dismiss_tx1')),
+        const Offset(-500, 0),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(AppStrings.delete),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('Failed to delete transaction'),
+        findsOneWidget,
+      );
+      expect(find.text('Dinner at Italian Bistro'), findsOneWidget);
+
+      // Subsequent rebuilds (search / filter chip) must not crash Dismissible tree.
+      await tester.enterText(
+        find.byKey(const Key('tx_search_field')),
+        'Dinner',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Owed to me'));
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);

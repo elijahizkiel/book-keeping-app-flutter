@@ -136,7 +136,12 @@ class PersistentFriendsRepository implements FriendsRepository {
   @override
   Future<void> clearAll() async {
     try {
-      await _prefs.remove(_keyFriends);
+      final ok = await _prefs.remove(_keyFriends);
+      if (!ok) {
+        throw const StorageFailure(
+          'Failed to clear friends from local storage',
+        );
+      }
       _cache.clear();
       _notify();
     } catch (e) {

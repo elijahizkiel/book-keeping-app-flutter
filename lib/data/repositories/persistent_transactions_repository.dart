@@ -189,7 +189,12 @@ class PersistentTransactionsRepository implements TransactionsRepository {
   @override
   Future<void> clearAll() async {
     try {
-      await _prefs.remove(_keyTransactions);
+      final ok = await _prefs.remove(_keyTransactions);
+      if (!ok) {
+        throw const StorageFailure(
+          'Failed to clear transactions from local storage',
+        );
+      }
       _cache.clear();
       _notify();
     } catch (e) {

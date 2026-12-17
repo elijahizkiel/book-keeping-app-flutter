@@ -372,5 +372,50 @@ void main() {
         equals(1),
       );
     });
+
+    test('PersistentFriendsRepository and PersistentTransactionsRepository clearAll throw StorageFailure and preserve cache when SharedPreferences.remove returns false', () async {
+      final mockPrefs = MockSharedPreferences();
+      final initialFriend = Friend(
+        id: 'f1',
+        name: 'Alice',
+        createdAt: DateTime(2026, 1, 1),
+      );
+      final initialTx = Transaction(
+        id: 'tx1',
+        friendId: 'f1',
+        description: 'Coffee',
+        amountMinor: 500,
+        direction: TransactionDirection.owes,
+        date: DateTime(2026, 1, 1),
+        createdAt: DateTime(2026, 1, 1),
+      );
+
+      when(() => mockPrefs.getString('bookkeeping_friends_store_v1'))
+          .thenReturn(jsonEncode([FriendModel.toJson(initialFriend)]));
+      when(() => mockPrefs.getString('bookkeeping_transactions_store_v1'))
+          .thenReturn(jsonEncode([TransactionModel.toJson(initialTx)]));
+      when(() => mockPrefs.remove('bookkeeping_friends_store_v1'))
+          .thenAnswer((_) async => false);
+      when(() => mockPrefs.remove('bookkeeping_transactions_store_v1'))
+          .thenAnswer((_) async => false);
+
+      final friendsRepo = PersistentFriendsRepository(mockPrefs);
+      final txRepo = PersistentTransactionsRepository(mockPrefs);
+
+      await expectLater(
+        () => friendsRepo.clearAll(),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await friendsRepo.getFriends()).map((f) => f.id), equals(['f1']));
+
+      await expectLater(
+        () => txRepo.clearAll(),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(
+        (await txRepo.getTransactions()).map((t) => t.id),
+        equals(['tx1']),
+      );
+    });
   });
 }
