@@ -8,6 +8,7 @@ class Money {
   const Money(this.minorUnits);
 
   static const Money zero = Money(0);
+  static const int _maxSafeMinorUnits = 0x1FFFFFFFFFFFFF;
 
   /// Parses a decimal string like "10", "10.5", "10.50", " 1,234.56 " into minor units (cents).
   /// Rejects negative amounts, empty values, multiple dots, and invalid characters.
@@ -34,7 +35,7 @@ class Money {
       fraction = int.parse(fracStr);
     }
 
-    if (whole > (0x7FFFFFFFFFFFFFFF - fraction) ~/ 100) {
+    if (whole > (_maxSafeMinorUnits - fraction) ~/ 100) {
       throw const ValidationFailure('Amount is too large');
     }
 

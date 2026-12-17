@@ -52,7 +52,11 @@ void main() {
     });
 
     test('rejects 64-bit integer multiplication overflow with ValidationFailure("Amount is too large")', () {
-      for (final overflowInput in ['184467440737095517', '92233720368547759']) {
+      for (final overflowInput in [
+        '184467440737095517',
+        '92233720368547759',
+        '90071992547410',
+      ]) {
         expect(
           () => Money.parse(overflowInput),
           throwsA(

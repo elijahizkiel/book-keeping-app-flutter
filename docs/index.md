@@ -21,9 +21,13 @@ Welcome to the technical and product documentation for the **BookKeeping Flutter
 ### 4. Deployment & Operations
 * [**CI/CD & Android Release Pipeline**](deployment/ci-cd-releases.md): GitHub Actions workflow, automated Android APK builds, tag versioning, and GitHub Releases publication.
 
+### 5. MVP Implementation Procedure
+* [**Implementation Docs**](../implementation-docs/README.md): Step-by-step MVP completion procedure across Phases 1–6, bug-fix records (B1–B10), design alignment mapping, and verification gates.
+
 ---
 
 ## 🎯 Quick Links
 * **Repository**: [https://github.com/elijahizkiel/book-keeping-app-flutter](https://github.com/elijahizkiel/book-keeping-app-flutter)
 * **Latest Releases**: [GitHub Releases Page](https://github.com/elijahizkiel/book-keeping-app-flutter/releases)
 * **Root Readme**: [README.md](../README.md)
+* **Implementation Procedure**: [implementation-docs/README.md](../implementation-docs/README.md)
