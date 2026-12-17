@@ -1,0 +1,79 @@
+name: Build Internal Android APK (Development)
+
+on:
+  push:
+    branches:
+      - development
+  pull_request:
+    branches:
+      - development
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-internal-apk:
+    name: Build & Verify Internal APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Check Formatting
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
+
+      - name: Run Static Analysis
+        run: flutter analyze
+
+      - name: Run Tests
+        run: flutter test
+
+      - name: Run Integration Tests
+        run: flutter test -d flutter-tester integration_test
+
+      - name: Build Internal Android APK
+        run: flutter build apk --release
+
+      - name: Verify APK
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+
+          echo "Checking APK file & size..."
+          ls -lh "$APK"
+
+          echo "Checking APK integrity..."
+          test -f "$APK"
+          unzip -t "$APK"
+
+          echo "Checking APK signature..."
+          BUILD_TOOLS=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+
+          echo "Checking APK hash..."
+          sha256sum "$APK"
+
+      - name: Upload Internal APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bookkeeping-internal-apk-${{ github.run_number }}
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+          if-no-files-found: error
