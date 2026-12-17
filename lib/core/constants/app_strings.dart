@@ -53,6 +53,31 @@ class AppStrings {
   static const String exportSuccess = 'Data exported successfully!';
   static const String exportFailure = 'Export failed. Please try again.';
   static const String resetSuccess = 'All data has been reset';
+  static const String exportFolderName = 'Book-keep';
+  static const String openFileAction = 'Open';
+  static const String openFirstFileAction = 'Open First';
+  static const String showInFolderAction = 'Show in Folder';
+  static const String openFileNotFound = 'Exported file not found';
+  static const String openFileUnsupported =
+      'Opening local files or folders is not supported on this platform';
+  static const String openFileWebUnsupported =
+      'Opening local folders is not supported in the browser; check your browser downloads.';
+
+  // Multi-Format Export & Import
+  static const String exportPerIndividualCsvTitle =
+      'Export Per-Individual CSVs';
+  static const String exportPerIndividualCsvSubtitle =
+      'Separate CSV file per friend with profile & ledger';
+  static const String exportMarkdownTitle = 'Export Ledger (Markdown)';
+  static const String exportMarkdownSubtitle =
+      'Tabulated Markdown tables to copy or save';
+  static const String importDataTitle = 'Import Data (JSON / Markdown / CSV)';
+  static const String importDataSubtitle =
+      'Merge friends & transactions without overwriting existing data';
+  static const String exportFriendData = 'Export Friend Data';
+  static const String importFriendData = 'Import Friend Data';
+  static const String noDataToExport = 'No data available to export';
+  static const String importFailure = 'Import failed. Please check your input.';
 
   // Supported Currencies
   static const List<CurrencyOption> supportedCurrencies = [

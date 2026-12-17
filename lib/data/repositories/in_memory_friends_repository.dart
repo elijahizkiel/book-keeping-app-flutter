@@ -77,6 +77,41 @@ class InMemoryFriendsRepository implements FriendsRepository {
     _notify();
   }
 
+  void _assertNoDuplicatesInBatch(List<Friend> friends) {
+    final seenIds = <String>{};
+    final seenNames = <String>{};
+    final seenEmails = <String>{};
+    final seenPhones = <String>{};
+
+    for (final friend in friends) {
+      if (!seenIds.add(friend.id)) {
+        throw const DuplicateFailure('A friend with this ID already exists');
+      }
+      if (!seenNames.add(friend.normalizedName)) {
+        throw const DuplicateFailure('A friend with this name already exists');
+      }
+      final email = friend.normalizedEmail;
+      if (email != null && !seenEmails.add(email)) {
+        throw const DuplicateFailure('A friend with this email already exists');
+      }
+      final phone = friend.normalizedPhone;
+      if (phone != null && !seenPhones.add(phone)) {
+        throw const DuplicateFailure(
+          'A friend with this phone number already exists',
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> replaceAll(List<Friend> friends) async {
+    _assertNoDuplicatesInBatch(friends);
+    _friends
+      ..clear()
+      ..addAll(friends);
+    _notify();
+  }
+
   @override
   Future<void> clearAll() async {
     _friends.clear();

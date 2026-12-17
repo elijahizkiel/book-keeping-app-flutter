@@ -121,6 +121,14 @@ class InMemoryTransactionsRepository implements TransactionsRepository {
   }
 
   @override
+  Future<void> replaceAll(List<Transaction> transactions) async {
+    _transactions
+      ..clear()
+      ..addAll(transactions);
+    _notify();
+  }
+
+  @override
   Future<void> clearAll() async {
     _transactions.clear();
     _notify();

@@ -30,21 +30,21 @@ The MVP completion followed a strict branch-per-phase workflow off `development`
 | **Phase 5** | `phase-5/e2e-a11y-verification` | `99ace7f` | `test(phase-5): add E2E integration tests, responsive/a11y suite, and CI integration_test check` | 6 files (`+1816 / -1`): `integration_test/` 9 E2E journeys, 125 responsive/a11y tests, `pubspec.yaml`, `.github/workflows/release-apk.yml` |
 | **Hardening** | `development` | `01e88ba` | `fix(hardening): resolve Gate 2 edge-case bugs with permanent regression tests` | 10 files (`+196 / -9`): `Money.parse` overflow guard, `Dismissible` delete failure handling, `FilterCriteria` partial date-bound clearing, `Persistent*Repository.clearAll` `remove()` guard + 4 regression tests |
 | **Phase 6** | `phase-6/implementation-docs-release` | `055ea40` | `docs(phase-6): add implementation-docs and JS-safe Money.parse bound` | `implementation-docs/**`, `docs/index.md`, JS-safe 53-bit `Money.parse` bound |
-| **Phase 7** | `phase-7/mvp-enhancements` | *(current squash)* | `feat(phase-7): add balance toggles, inline friend, per-tx currency, dynamic category icons, bank accounts, and user profile` | Balance visibility toggles, inline distinct friend add, per-transaction currency & symbol, unified category icons, multi-bank accounts, `ProfileSettingsView`, unit/widget/a11y/E2E tests |
+| **Phase 7** | `phase-7/mvp-enhancements` | `dd70315` | `feat(phase-7): add balance toggles, inline friend, per-tx currency, dynamic category icons, bank accounts, and user profile` | Balance visibility toggles, inline distinct friend add, per-transaction currency & symbol, unified category icons, multi-bank accounts, `ProfileSettingsView`, unit/widget/a11y/E2E tests |
+| **Phase 8** | `feat/export-import-bookkeep` | *(current squash on `development`)* | `feat(phase-8): add multi-format export/import, Book-keep folder, and open/show-in-folder links` | JSON/tabulated Markdown/per-individual CSV export & merge import, `Book-keep` export subfolder, native `ExportOpener`, snackbar/banner `Open` & `Show in Folder` links, unit/widget/E2E Journey 11 tests |
 
 ---
 
 ## 2. Canonical Verification Commands & Observed Results
 
-Toolchain verified in this environment: **Flutter `3.50.3` (channel `stable`) / Dart `3.14.3`** (`PATH="/tmp/gym-flutter/bin:$PATH"`).
+Latest observed verification results (following Phase 8 changes):
 
 | Gate | Canonical Command | Observed Result |
 |---|---|---|
-| **Formatting** | `dart format --output=none --set-exit-if-changed lib test integration_test` | Exited `0` — `Formatted 83 files (0 changed)` |
+| **Formatting** | `dart format --output=none --set-exit-if-changed lib test integration_test` | Exited `0` — `Formatted 101 files (0 changed)` |
 | **Static Analysis** | `flutter analyze` | Exited `0` — `No issues found!` |
-| **Unit, Repo, Provider & Widget Suite** | `flutter test` | Exited `0` — `249` tests passed (`All tests passed!`) |
-| **Responsive & Accessibility Matrix** | `flutter test test/widgets/accessibility_responsive_test.dart` | Exited `0` — `125` tests passed across `320x640`, `390x844`, `430x932`, text scales `1.0x`/`1.3x`/`1.6x`, light/dark, reduced motion, keyboard `viewInsets`, `>= 48 dp` tap targets, and semantics |
-| **Integration / E2E Suite** | `flutter test -d flutter-tester integration_test` | Exited `0` — `9` E2E journeys passed (`All tests passed!`), including simulated cold-restart persistence (`E2eHarness.restartApp`) |
+| **Unit, Repo, Provider & Widget Suite** | `flutter test` | Exited `0` — `324` tests passed (`All tests passed!`), including `accessibility_responsive_test.dart`, `export_opener_test.dart`, `data_export_service_test.dart`, and `data_import_service_test.dart` |
+| **Integration / E2E Suite** | `flutter test -d flutter-tester integration_test` | Exited `0` — `11` E2E journeys passed (`All tests passed!`), including simulated cold-restart persistence and multi-format export/import merge round-trip |
 | **Release Smoke Build** | `flutter build web --release` | Exited `0` — `✓ Built build/web` (local environment has no Android SDK/Chrome; Android APK is built and signed in CI) |
 
 ---

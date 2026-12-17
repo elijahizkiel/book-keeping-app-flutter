@@ -5,7 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_transactions_repository.dart';
 import 'package:bookkeeping_app/data/services/data_export_service.dart';
+import 'package:bookkeeping_app/data/services/data_import_service.dart';
+import 'package:bookkeeping_app/data/services/export_opener_factory.dart';
 import 'package:bookkeeping_app/data/services/export_writer_factory.dart';
+import 'package:bookkeeping_app/data/services/import_reader_factory.dart';
 import 'package:bookkeeping_app/domain/entities/balance_summary.dart';
 import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/filter_criteria.dart';
@@ -15,7 +18,9 @@ import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
 import 'package:bookkeeping_app/domain/repositories/friends_repository.dart';
 import 'package:bookkeeping_app/domain/repositories/preferences_repository.dart';
 import 'package:bookkeeping_app/domain/repositories/transactions_repository.dart';
+import 'package:bookkeeping_app/domain/services/export_opener.dart';
 import 'package:bookkeeping_app/domain/services/export_writer.dart';
+import 'package:bookkeeping_app/domain/services/import_reader.dart';
 
 // Repository Providers
 final friendsRepositoryProvider = Provider<FriendsRepository>((ref) {
@@ -32,13 +37,25 @@ final preferencesRepositoryProvider = Provider<PreferencesRepository>((ref) {
   );
 });
 
-// Export Service Providers
+// Export & Import Service Providers
 final exportWriterProvider = Provider<ExportWriter>((ref) {
   return createExportWriter();
 });
 
 final dataExportServiceProvider = Provider<DataExportService>((ref) {
   return DataExportService(ref.watch(exportWriterProvider));
+});
+
+final importReaderProvider = Provider<ImportReader>((ref) {
+  return createImportReader();
+});
+
+final dataImportServiceProvider = Provider<DataImportService>((ref) {
+  return const DataImportService();
+});
+
+final exportOpenerProvider = Provider<ExportOpener>((ref) {
+  return createExportOpener();
 });
 
 // Preferences Readiness & Router Refresh

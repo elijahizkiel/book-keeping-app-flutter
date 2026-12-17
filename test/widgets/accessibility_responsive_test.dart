@@ -6,11 +6,14 @@ import 'package:bookkeeping_app/app/theme/app_theme.dart';
 import 'package:bookkeeping_app/core/constants/app_strings.dart';
 import 'package:bookkeeping_app/core/widgets/app_button.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
+import 'package:bookkeeping_app/core/widgets/data_transfer_dialogs.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_transactions_repository.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
+import 'package:bookkeeping_app/domain/services/export_writer.dart';
+import 'package:bookkeeping_app/domain/services/import_reader.dart';
 import 'package:bookkeeping_app/features/dashboard/dashboard_view.dart';
 import 'package:bookkeeping_app/features/friends/add_friend_view.dart';
 import 'package:bookkeeping_app/features/friends/friend_detail_view.dart';
@@ -501,4 +504,228 @@ void main() {
       },
     );
   });
+
+  group('Data Transfer Dialogs & Sheets (Responsive, Themes, 1.6x Text Scale, Keyboard Insets)', () {
+    Future<void> pumpTransferHost(
+      WidgetTester tester, {
+      required Widget child,
+      required Size size,
+      required double textScale,
+      required ThemeMode themeMode,
+      EdgeInsets viewInsets = EdgeInsets.zero,
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final friendsRepo = InMemoryFriendsRepository(
+        initial: SampleData.friends,
+      );
+      final txRepo = InMemoryTransactionsRepository(
+        initial: SampleData.transactions,
+      );
+      final fakePrefs = FakePreferencesRepository(
+        const UserPreferences(hasCompletedOnboarding: true),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(txRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+            importReaderProvider.overrideWithValue(_FakeA11yImportReader()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: themeMode,
+            builder: (context, innerChild) {
+              final base = MediaQuery.of(context);
+              return MediaQuery(
+                data: base.copyWith(
+                  textScaler: TextScaler.linear(textScale),
+                  viewInsets: viewInsets,
+                ),
+                child: innerChild!,
+              );
+            },
+            home: Scaffold(body: child),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final viewport in viewports) {
+      for (final themeMode in [ThemeMode.light, ThemeMode.dark]) {
+        testWidgets(
+          'ExportPreviewDialog renders cleanly at ${viewport.name} (${themeMode.name})',
+          (tester) async {
+            await pumpTransferHost(
+              tester,
+              size: viewport.size,
+              textScale: 1.0,
+              themeMode: themeMode,
+              child: ExportPreviewDialog(
+                title: AppStrings.exportMarkdownTitle,
+                subtitle: 'Tabulated Markdown tables',
+                content: '| ID | Name |\n| --- | --- |\n| f1 | Alice Johnson |',
+                saveButtonLabel: 'Save File (.md)',
+                onSaveFile: () async => const ExportResult(
+                  success: true,
+                  filePath: '/tmp/ledger.md',
+                  message: 'Exported',
+                ),
+              ),
+            );
+            assertNoExceptionsAndTapTargets(
+              tester,
+              'ExportPreviewDialog @ ${viewport.name} (${themeMode.name})',
+            );
+          },
+        );
+
+        testWidgets(
+          'FriendExportSheet renders cleanly at ${viewport.name} (${themeMode.name})',
+          (tester) async {
+            await pumpTransferHost(
+              tester,
+              size: viewport.size,
+              textScale: 1.0,
+              themeMode: themeMode,
+              child: FriendExportSheet(friend: SampleData.friendAlice),
+            );
+            assertNoExceptionsAndTapTargets(
+              tester,
+              'FriendExportSheet @ ${viewport.name} (${themeMode.name})',
+            );
+          },
+        );
+
+        testWidgets(
+          'ImportDataDialog renders cleanly at ${viewport.name} (${themeMode.name})',
+          (tester) async {
+            await pumpTransferHost(
+              tester,
+              size: viewport.size,
+              textScale: 1.0,
+              themeMode: themeMode,
+              child: const ImportDataDialog(),
+            );
+            assertNoExceptionsAndTapTargets(
+              tester,
+              'ImportDataDialog @ ${viewport.name} (${themeMode.name})',
+            );
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      'ExportPreviewDialog, FriendExportSheet, and ImportDataDialog handle 320x640, 1.6x text scale, 48dp targets, and keyboard viewInsets',
+      (tester) async {
+        // ExportPreviewDialog at 320x640, 1.6x text scale
+        await pumpTransferHost(
+          tester,
+          size: const Size(320, 640),
+          textScale: 1.6,
+          themeMode: ThemeMode.dark,
+          child: ExportPreviewDialog(
+            title: AppStrings.exportMarkdownTitle,
+            subtitle: 'Tabulated Markdown tables',
+            content: '| ID | Name |\n| --- | --- |\n| f1 | Alice Johnson |',
+            saveButtonLabel: 'Save File (.md)',
+            onSaveFile: () async => const ExportResult(
+              success: true,
+              filePath: '/tmp/ledger.md',
+              message: 'Exported',
+            ),
+          ),
+        );
+        assertNoExceptionsAndTapTargets(
+          tester,
+          'ExportPreviewDialog @ 320x640 1.6x',
+        );
+
+        // FriendExportSheet at 320x640, 1.6x text scale
+        await pumpTransferHost(
+          tester,
+          size: const Size(320, 640),
+          textScale: 1.6,
+          themeMode: ThemeMode.light,
+          child: FriendExportSheet(friend: SampleData.friendAlice),
+        );
+        assertNoExceptionsAndTapTargets(
+          tester,
+          'FriendExportSheet @ 320x640 1.6x',
+        );
+        for (final element in find.byType(ChoiceChip).evaluate()) {
+          final size = tester.getSize(find.byWidget(element.widget));
+          expect(size.height, greaterThanOrEqualTo(48));
+        }
+
+        // ImportDataDialog at 320x640, 1.6x text scale, with keyboard viewInsets open
+        await pumpTransferHost(
+          tester,
+          size: const Size(320, 640),
+          textScale: 1.6,
+          themeMode: ThemeMode.dark,
+          viewInsets: const EdgeInsets.only(bottom: 240),
+          child: ImportDataDialog(targetFriend: SampleData.friendAlice),
+        );
+        assertNoExceptionsAndTapTargets(
+          tester,
+          'ImportDataDialog @ 320x640 1.6x with keyboard insets',
+        );
+        for (final element in find.byType(ChoiceChip).evaluate()) {
+          final size = tester.getSize(find.byWidget(element.widget));
+          expect(size.height, greaterThanOrEqualTo(48));
+        }
+
+        // Switch to Load Files mode at 320x640, 1.6x text scale
+        await tester.ensureVisible(
+          find.byKey(const Key('import_mode_files_button')),
+        );
+        await tester.tap(find.byKey(const Key('import_mode_files_button')));
+        await tester.pumpAndSettle();
+        assertNoExceptionsAndTapTargets(
+          tester,
+          'ImportDataDialog Load Files @ 320x640 1.6x',
+        );
+      },
+    );
+  });
+}
+
+class _FakeA11yImportReader implements ImportReader {
+  @override
+  Future<List<ImportedFilePayload>> listSavedExportFiles({
+    required List<String> allowedExtensions,
+  }) async {
+    return const [
+      ImportedFilePayload(
+        fileName: 'bookkeeping_friend_alice_f1.csv',
+        content: 'RecordType,ID,Date\nFRIEND,f1,2026-01-01\n',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<ImportedFilePayload>?> pickImportFiles({
+    required List<String> allowedExtensions,
+    bool allowMultiple = true,
+  }) async {
+    return null;
+  }
+
+  @override
+  Future<List<ImportedFilePayload>> readFilesFromPaths(
+    List<String> paths,
+  ) async {
+    return const [];
+  }
 }

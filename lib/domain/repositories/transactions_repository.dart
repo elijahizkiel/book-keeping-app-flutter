@@ -15,6 +15,7 @@ abstract class TransactionsRepository {
   Future<void> unsettleTransaction(String id);
   Future<void> settleAllForFriend(String friendId);
   Future<void> deleteTransactionsByFriend(String friendId);
+  Future<void> replaceAll(List<Transaction> transactions);
   Future<void> clearAll();
   Stream<List<Transaction>> watchTransactions([
     FilterCriteria? filter,

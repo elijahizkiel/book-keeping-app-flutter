@@ -302,4 +302,382 @@ void main() {
       },
     );
   });
+
+  group('DataExportService Multi-Format Export Tests', () {
+    final alice = Friend(
+      id: 'f_alice',
+      name: 'Alice Johnson',
+      email: 'alice@example.com',
+      phone: '+1 555-0101',
+      bankAccounts: const [
+        BankAccount(
+          id: 'ba1',
+          bankName: 'Bank: One',
+          accountNumber: '12345678',
+        ),
+        BankAccount(id: 'ba2', bankName: 'Chase', accountNumber: '98765432'),
+      ],
+      createdAt: DateTime.utc(2026, 1, 1, 8, 30),
+    );
+    final bob = Friend(
+      id: 'f_bob',
+      name: 'Bob Smith',
+      createdAt: DateTime.utc(2026, 1, 5, 10, 0),
+    );
+    final txAlice1 = Transaction(
+      id: 'tx_a1',
+      friendId: 'f_alice',
+      description: 'Pipe | Backslash \\ Lunch',
+      amountMinor: 5025,
+      direction: TransactionDirection.owedToUser,
+      status: SettlementStatus.pending,
+      category: 'Food',
+      currencyCode: 'USD',
+      currencySymbol: '\$',
+      date: DateTime.utc(2026, 4, 2, 18, 0),
+      notes: 'Line 1\nLine 2\r\nLine 3\rLine 4',
+      createdAt: DateTime.utc(2026, 4, 2, 18, 0),
+    );
+    final txAlice2 = Transaction(
+      id: 'tx_a2',
+      friendId: 'f_alice',
+      description: 'Coffee',
+      amountMinor: 450,
+      direction: TransactionDirection.owes,
+      status: SettlementStatus.settled,
+      category: 'Food',
+      currencyCode: 'EUR',
+      currencySymbol: '€',
+      date: DateTime.utc(2026, 4, 5, 9, 0),
+      createdAt: DateTime.utc(2026, 4, 5, 9, 0),
+    );
+    final txBob1 = Transaction(
+      id: 'tx_b1',
+      friendId: 'f_bob',
+      description: 'Cab',
+      amountMinor: 1200,
+      direction: TransactionDirection.owes,
+      status: SettlementStatus.pending,
+      category: 'Travel',
+      date: DateTime.utc(2026, 4, 4, 12, 0),
+      createdAt: DateTime.utc(2026, 4, 4, 12, 0),
+    );
+
+    test('generateFriendBackupJson scopes to single friend and exportFriendBackupJson delegates to writer', () async {
+      final raw = service.generateFriendBackupJson(
+        friend: alice,
+        transactions: [txAlice1, txBob1],
+        exportedAt: DateTime.utc(2026, 5, 1, 12, 0),
+      );
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      expect(decoded['schemaVersion'], equals(1));
+      expect(decoded['scope'], equals('friend'));
+      expect(decoded['exportedAt'], equals('2026-05-01T12:00:00.000Z'));
+
+      final friendsList = decoded['friends'] as List<dynamic>;
+      expect(friendsList, hasLength(1));
+      expect((friendsList.first as Map)['id'], equals('f_alice'));
+
+      final txList = decoded['transactions'] as List<dynamic>;
+      expect(txList, hasLength(1));
+      expect((txList.first as Map)['id'], equals('tx_a1'));
+
+      when(
+        () => mockWriter.writeExport(
+          fileName: any(named: 'fileName'),
+          content: any(named: 'content'),
+          mimeType: any(named: 'mimeType'),
+        ),
+      ).thenAnswer(
+        (_) async => const ExportResult(
+          success: true,
+          filePath: '/tmp/alice.json',
+          message: 'Exported friend JSON',
+        ),
+      );
+
+      final res = await service.exportFriendBackupJson(
+        friend: alice,
+        transactions: [txAlice1, txBob1],
+      );
+      expect(res.success, isTrue);
+      verify(
+        () => mockWriter.writeExport(
+          fileName: any(
+            named: 'fileName',
+            that: matches(
+              r'^bookkeeping_friend_alice_johnson_f_alice_\d+\.json$',
+            ),
+          ),
+          content: any(named: 'content'),
+          mimeType: 'application/json',
+        ),
+      ).called(1);
+
+      when(
+        () => mockWriter.writeExport(
+          fileName: any(named: 'fileName'),
+          content: any(named: 'content'),
+          mimeType: any(named: 'mimeType'),
+        ),
+      ).thenThrow(Exception('IO fail'));
+      await expectLater(
+        () => service.exportFriendBackupJson(
+          friend: alice,
+          transactions: [txAlice1],
+        ),
+        throwsA(isA<StorageFailure>()),
+      );
+    });
+
+    test('generateTabulatedMarkdown aligns pipes vertically, escapes special chars, right-aligns numeric columns, and supports friend scope', () {
+      final fullMd = service.generateTabulatedMarkdown(
+        friends: [alice, bob],
+        transactions: [txAlice1, txAlice2, txBob1],
+        currencyCode: 'USD',
+        currencySymbol: '\$',
+        exportedAt: DateTime.utc(2026, 5, 1, 12, 0),
+      );
+
+      expect(fullMd, startsWith('# BookKeeping Export\n'));
+      expect(fullMd, contains('- Format: BookKeeping-Markdown-v1'));
+      expect(fullMd, contains('- Scope: full'));
+      expect(fullMd, contains('- Exported: 2026-05-01T12:00:00.000Z'));
+      expect(fullMd, contains('Bank: One: 12345678; Chase: 98765432'));
+      expect(fullMd, contains(r'Pipe \| Backslash \\ Lunch'));
+      expect(fullMd, contains('Line 1<br>Line 2<br>Line 3<br>Line 4'));
+
+      // Verify every table line in ## Friends and ## Transactions has
+      // identical vertical pipe positions and numeric columns are right-aligned.
+      final lines = fullMd.trimRight().split('\n');
+      final friendsHeaderIdx = lines.indexWhere(
+        (l) => l.startsWith('| ID ') && l.contains('| Name '),
+      );
+      final txHeaderIdx = lines.indexWhere(
+        (l) => l.startsWith('| ID ') && l.contains('| Amount Minor '),
+      );
+      expect(friendsHeaderIdx, greaterThan(0));
+      expect(txHeaderIdx, greaterThan(friendsHeaderIdx));
+
+      List<int> pipeIndices(String line) {
+        final indices = <int>[];
+        for (var i = 0; i < line.length; i++) {
+          if (line[i] == '|' && (i == 0 || line[i - 1] != '\\')) {
+            indices.add(i);
+          }
+        }
+        return indices;
+      }
+
+      final friendTableLines = lines
+          .sublist(friendsHeaderIdx)
+          .takeWhile((l) => l.startsWith('|'))
+          .toList();
+      expect(friendTableLines, hasLength(4)); // header + sep + 2 rows
+      final friendPipes = pipeIndices(friendTableLines.first);
+      for (final row in friendTableLines) {
+        expect(pipeIndices(row), equals(friendPipes));
+      }
+
+      final txTableLines = lines
+          .sublist(txHeaderIdx)
+          .takeWhile((l) => l.startsWith('|'))
+          .toList();
+      expect(txTableLines, hasLength(5)); // header + sep + 3 rows
+      final txPipes = pipeIndices(txTableLines.first);
+      for (final row in txTableLines) {
+        expect(pipeIndices(row), equals(txPipes));
+      }
+
+      // Check right alignment on Amount Minor (col 9) & Amount (col 10)
+      final txSepCells = txTableLines[1]
+          .substring(1, txTableLines[1].length - 1)
+          .split('|')
+          .map((c) => c.trim())
+          .toList();
+      expect(txSepCells[9], endsWith(':'));
+      expect(txSepCells[10], endsWith(':'));
+      expect(txSepCells[0], isNot(endsWith(':')));
+
+      // Check left padding on shorter numeric cell (450 vs 5025)
+      final txRow2RawCells = txTableLines[3]
+          .substring(1, txTableLines[3].length - 1)
+          .split('|');
+      expect(txRow2RawCells[9], startsWith('         ')); // padded on left
+
+      // Friend scope
+      final friendMd = service.generateTabulatedMarkdown(
+        friends: [alice, bob],
+        transactions: [txAlice1, txBob1],
+        scopeFriend: alice,
+      );
+      expect(friendMd, startsWith('# BookKeeping Export — Alice Johnson\n'));
+      expect(friendMd, contains('- Scope: friend'));
+      expect(friendMd, contains('f_alice'));
+      expect(friendMd, contains('tx_a1'));
+      expect(friendMd, isNot(contains('f_bob')));
+      expect(friendMd, isNot(contains('tx_b1')));
+    });
+
+    test(
+      'exportTabulatedMarkdown delegates to writer with text/markdown',
+      () async {
+        when(
+          () => mockWriter.writeExport(
+            fileName: any(named: 'fileName'),
+            content: any(named: 'content'),
+            mimeType: any(named: 'mimeType'),
+          ),
+        ).thenAnswer(
+          (_) async => const ExportResult(
+            success: true,
+            filePath: '/tmp/ledger.md',
+            message: 'Exported Markdown',
+          ),
+        );
+
+        final result = await service.exportTabulatedMarkdown(
+          friends: [alice],
+          transactions: [txAlice1],
+          fileName: 'ledger.md',
+        );
+        expect(result.success, isTrue);
+        verify(
+          () => mockWriter.writeExport(
+            fileName: 'ledger.md',
+            content: any(named: 'content'),
+            mimeType: 'text/markdown',
+          ),
+        ).called(1);
+      },
+    );
+
+    test('buildIndividualCsvFileName avoids prefix/long-ID collisions and generatePerIndividualCsvs handles single, multi, orphan, and empty data', () {
+      // Empty data fails
+      expect(
+        () => service.generatePerIndividualCsvs(
+          friends: const [],
+          transactions: const [],
+        ),
+        throwsA(isA<ValidationFailure>()),
+      );
+
+      // Shared ID prefix must not collide
+      final g1 = Friend(
+        id: 'friend_group_1',
+        name: 'Alice',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      final g2 = Friend(
+        id: 'friend_group_2',
+        name: 'Alice',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      expect(
+        DataExportService.buildIndividualCsvFileName(g1),
+        isNot(equals(DataExportService.buildIndividualCsvFileName(g2))),
+      );
+
+      // Long IDs (>48 chars) with shared 45-char prefix use FNV-1a hash suffix
+      final long1 = Friend(
+        id: '${'x' * 45}_alpha',
+        name: 'Same Name',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      final long2 = Friend(
+        id: '${'x' * 45}_beta',
+        name: 'Same Name',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      final longName1 = DataExportService.buildIndividualCsvFileName(long1);
+      final longName2 = DataExportService.buildIndividualCsvFileName(long2);
+      expect(longName1, isNot(equals(longName2)));
+      expect(
+        longName1,
+        equals(DataExportService.buildIndividualCsvFileName(long1)),
+      );
+
+      // Single friend -> 1 CSV file
+      final single = service.generatePerIndividualCsvs(
+        friends: [alice, bob],
+        transactions: [txAlice1, txAlice2, txBob1],
+        scopeFriend: alice,
+      );
+      expect(single, hasLength(1));
+      expect(single.first.friendId, equals('f_alice'));
+      expect(single.first.content, contains('FRIEND,f_alice,'));
+      expect(single.first.content, contains('TRANSACTION,tx_a2,'));
+      expect(single.first.content, contains('TRANSACTION,tx_a1,'));
+      expect(single.first.content, isNot(contains('tx_b1')));
+      // Sorted newest first: tx_a2 (Apr 5) before tx_a1 (Apr 2)
+      expect(
+        single.first.content.indexOf('tx_a2'),
+        lessThan(single.first.content.indexOf('tx_a1')),
+      );
+
+      // >=2 friends + case/punctuation collision + orphan transaction -> separate files
+      final punct1 = Friend(
+        id: 'f:1',
+        name: 'Sam',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      final punct2 = Friend(
+        id: 'F/1',
+        name: 'sam',
+        createdAt: DateTime.utc(2026, 1, 1),
+      );
+      final orphanTx = Transaction(
+        id: 'tx_orphan',
+        friendId: 'orphan_99',
+        description: 'Mystery',
+        amountMinor: 700,
+        direction: TransactionDirection.owes,
+        date: DateTime.utc(2026, 4, 1),
+        createdAt: DateTime.utc(2026, 4, 1),
+      );
+
+      final multi = service.generatePerIndividualCsvs(
+        friends: [alice, bob, punct1, punct2],
+        transactions: [txAlice1, txBob1, orphanTx],
+      );
+      expect(multi, hasLength(5));
+      final lowerNames = multi.map((f) => f.fileName.toLowerCase()).toSet();
+      expect(lowerNames, hasLength(5)); // strictly case-insensitive unique
+      expect(multi.any((f) => f.fileName.endsWith('_2.csv')), isTrue);
+      final orphanFile = multi.firstWhere((f) => f.friendId == 'orphan_99');
+      expect(orphanFile.content, contains('TRANSACTION,tx_orphan,'));
+      expect(orphanFile.content, isNot(contains('FRIEND,')));
+    });
+
+    test('exportPerIndividualCsvs writes each file in order and summarizes batch result', () async {
+      when(
+        () => mockWriter.writeExport(
+          fileName: any(named: 'fileName'),
+          content: any(named: 'content'),
+          mimeType: any(named: 'mimeType'),
+        ),
+      ).thenAnswer(
+        (invocation) async => ExportResult(
+          success: true,
+          filePath: '/tmp/${invocation.namedArguments[#fileName]}',
+          message: 'ok',
+        ),
+      );
+
+      final batch = await service.exportPerIndividualCsvs(
+        friends: [alice, bob],
+        transactions: [txAlice1, txBob1],
+      );
+      expect(batch.success, isTrue);
+      expect(batch.files, hasLength(2));
+      expect(batch.message, equals('Exported 2 individual CSV files!'));
+      verify(
+        () => mockWriter.writeExport(
+          fileName: any(named: 'fileName'),
+          content: any(named: 'content'),
+          mimeType: 'text/csv',
+        ),
+      ).called(2);
+    });
+  });
 }

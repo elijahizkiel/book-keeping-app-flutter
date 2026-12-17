@@ -173,6 +173,15 @@ class PersistentTransactionsRepository implements TransactionsRepository {
   }
 
   @override
+  Future<void> replaceAll(List<Transaction> transactions) async {
+    final snapshot = List<Transaction>.from(_cache);
+    _cache
+      ..clear()
+      ..addAll(transactions);
+    await _persistWithRollback(snapshot);
+  }
+
+  @override
   Stream<List<Transaction>> watchTransactions([
     FilterCriteria? filter,
     Map<String, String>? friendNames,

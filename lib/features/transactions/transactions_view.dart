@@ -10,6 +10,7 @@ import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
 import 'package:bookkeeping_app/core/widgets/activity_tile.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
+import 'package:bookkeeping_app/core/widgets/data_transfer_dialogs.dart';
 import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
 import 'package:bookkeeping_app/core/widgets/error_state.dart';
 import 'package:bookkeeping_app/core/widgets/loading_state.dart';
@@ -125,7 +126,7 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
 
     setState(() => _isExporting = true);
     try {
-      await ref
+      final result = await ref
           .read(dataExportServiceProvider)
           .exportTransactionsCsv(
             transactions: txs,
@@ -135,9 +136,17 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
             currencySymbol: prefs.currencySymbol,
           );
       if (mounted) {
-        ScaffoldMessenger.of(
+        showExportCompletionSnackBar(
           context,
-        ).showSnackBar(const SnackBar(content: Text(AppStrings.exportSuccess)));
+          message: result.success
+              ? AppStrings.exportSuccess
+              : (result.message.trim().isNotEmpty
+                    ? result.message
+                    : AppStrings.exportFailure),
+          filePath: result.success ? result.filePath : null,
+          mimeType: 'text/csv',
+          opener: ref.read(exportOpenerProvider),
+        );
       }
     } catch (_) {
       if (mounted) {

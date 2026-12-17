@@ -14,6 +14,7 @@ import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
 import 'package:bookkeeping_app/core/widgets/bank_accounts_section.dart';
 import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
+import 'package:bookkeeping_app/core/widgets/data_transfer_dialogs.dart';
 import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
 import 'package:bookkeeping_app/core/widgets/error_state.dart';
 import 'package:bookkeeping_app/core/widgets/loading_state.dart';
@@ -230,6 +231,21 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
     }
   }
 
+  Future<void> _openFriendExportSheet(Friend friend) async {
+    await showFriendExportSheet(context, friend: friend);
+  }
+
+  Future<void> _openFriendImportDialog(Friend friend) async {
+    final summary = await showImportDataDialog(context, targetFriend: friend);
+    if (summary == null || !mounted) return;
+
+    ref.invalidate(friendsListProvider);
+    ref.invalidate(allTransactionsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(formatImportSummaryMessage(summary))),
+    );
+  }
+
   String _groupHeaderLabel(DateTime date) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -288,6 +304,10 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
               onSelected: (action) {
                 if (action == 'edit') {
                   _navigate(context, '/friends/edit/${currentFriend.id}');
+                } else if (action == 'export') {
+                  _openFriendExportSheet(currentFriend);
+                } else if (action == 'import') {
+                  _openFriendImportDialog(currentFriend);
                 } else if (action == 'delete') {
                   _confirmAndDeleteFriend(currentFriend);
                 }
@@ -299,7 +319,44 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                     children: [
                       Icon(Icons.edit_outlined, size: 20),
                       SizedBox(width: 10),
-                      Text('Edit Friend'),
+                      Flexible(
+                        child: Text(
+                          'Edit Friend',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  key: Key('friend_detail_export_menu_item'),
+                  value: 'export',
+                  child: Row(
+                    children: [
+                      Icon(Icons.file_upload_outlined, size: 20),
+                      SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          AppStrings.exportFriendData,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  key: Key('friend_detail_import_menu_item'),
+                  value: 'import',
+                  child: Row(
+                    children: [
+                      Icon(Icons.file_download_outlined, size: 20),
+                      SizedBox(width: 10),
+                      Flexible(
+                        child: Text(
+                          AppStrings.importFriendData,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -313,10 +370,13 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                         color: AppColors.debtForeground(context),
                       ),
                       const SizedBox(width: 10),
-                      Text(
-                        'Delete Friend',
-                        style: TextStyle(
-                          color: AppColors.debtForeground(context),
+                      Flexible(
+                        child: Text(
+                          'Delete Friend',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: AppColors.debtForeground(context),
+                          ),
                         ),
                       ),
                     ],
@@ -606,6 +666,34 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                           ),
                         ),
                       ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppButton(
+                          key: const Key('friend_detail_export_button'),
+                          label: 'Export',
+                          icon: Icons.file_upload_outlined,
+                          variant: AppButtonVariant.outline,
+                          onPressed: _isMutating
+                              ? null
+                              : () => _openFriendExportSheet(resolvedFriend),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: AppButton(
+                          key: const Key('friend_detail_import_button'),
+                          label: 'Import',
+                          icon: Icons.file_download_outlined,
+                          variant: AppButtonVariant.outline,
+                          onPressed: _isMutating
+                              ? null
+                              : () => _openFriendImportDialog(resolvedFriend),
+                        ),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 28),

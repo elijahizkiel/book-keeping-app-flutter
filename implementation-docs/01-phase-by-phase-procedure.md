@@ -170,3 +170,21 @@ Before creating Phase 1 branches off `development`:
    - Added optional multi-entry `(Bank Name, Account Number)` support on `Friend` with Add/Remove controls in `AddFriendView` and one-tap Copy cards/chips in `FriendDetailView` (including `Settle All` dialog), owed `TransactionDetailView`, and `DashboardView` Settle Up sheet.
 6. **User Profile Settings (`ProfileSettingsView`, `SettingsView`, `/settings/profile`)**:
    - Added `ProfileSettingsView` supporting Display Name, Email, Phone, and personal Bank Accounts (`BankAccountsEditor`), wired from `SettingsView` while retaining quick Display Name edit and Default Currency settings.
+
+---
+
+## Phase 8: Multi-Format Export/Import, `Book-keep` Folder & Notification Links (`feat/export-import-bookkeep`)
+
+1. **Atomic Batch Persistence (`FriendsRepository.replaceAll`, `TransactionsRepository.replaceAll`)**:
+   - Added full-snapshot replacement with duplicate validation and rollback on `StorageFailure` across both `InMemory*` and `Persistent*` repositories.
+2. **Multi-Format Export & Merge-Safe Import (`DataExportService`, `DataImportService`, `ImportReader`)**:
+   - Added full-ledger and single-friend JSON export, tabulated Markdown export (`## Friends`, `## Transactions` tables), and per-individual CSV batch export (`friend_<slug>_<shortId>.csv` when multiple individuals cannot fit in one file).
+   - Added `DataImportService` supporting Auto/JSON/Markdown/CSV detection, multi-file CSV merging, duplicate protection, optional `targetFriendId` scope enforcement, and transactional rollback if persistence fails.
+3. **`Book-keep` Export Subfolder (`IoExportWriter`, `IoImportReader`)**:
+   - Routed local exports on Android/desktop into `<Documents>/Book-keep/<sanitized_filename>` (`AppStrings.exportFolderName = 'Book-keep'`), and updated `IoImportReader.listSavedExportFiles` to scan `Book-keep/` first with fallback to legacy root exports.
+4. **Native Document Viewer & File Manager Integration (`ExportOpener`, `ExportOpenerIO`, `ExportOpenerWeb`, `MainActivity.kt`, `file_paths.xml`)**:
+   - Implemented `ExportOpener` (`openDocument` / `showInFolder`) supporting Linux (`xdg-open`, `dbus-send` ShowItems with parent-directory fallback), macOS (`open`, `open -R`), Windows (`cmd /c start`, `explorer /select`), and Android (`MethodChannel('com.bookkeeping.app/document_opener')` backed by `FileProvider`).
+5. **Interactive Dialogs & Notification Links (`data_transfer_dialogs.dart`, `SettingsView`, `TransactionsView`, `FriendDetailView`)**:
+   - Added `ExportPreviewDialog`, `FriendExportSheet`, and `ImportDataDialog`, plus `showExportCompletionSnackBar` and inline `_StatusBanner` actions offering `Open` / `Open First` and `Show in Folder` buttons (`>= 48 dp` touch targets, `320dp`–`430dp` responsive `Wrap` layout, error surfacing).
+6. **Comprehensive Verification**:
+   - Added `test/unit/export_opener_test.dart`, `test/unit/data_import_service_test.dart`, `Book-keep` persistence/discovery tests, Settings/Transactions/Friend Detail widget tests, responsive/a11y tests for data transfer dialogs, and E2E Journey 11 (`integration_test/app_test.dart`).

@@ -9,6 +9,7 @@ import 'package:bookkeeping_app/data/repositories/in_memory_friends_repository.d
 import 'package:bookkeeping_app/data/repositories/in_memory_transactions_repository.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
+import 'package:bookkeeping_app/domain/services/export_opener.dart';
 import 'package:bookkeeping_app/domain/services/export_writer.dart';
 import 'package:bookkeeping_app/features/transactions/transactions_view.dart';
 
@@ -387,4 +388,79 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'TransactionsView export CSV shows Open and Show in Folder links in notification',
+    (tester) async {
+      final friendsRepo = InMemoryFriendsRepository(
+        initial: SampleData.friends,
+      );
+      final txRepo = InMemoryTransactionsRepository(
+        initial: SampleData.transactions,
+      );
+      final fakePrefs = FakePreferencesRepository();
+      final fakeWriter = _FakeExportWriter();
+      final fakeOpener = _FakeTxExportOpener();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(txRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+            exportWriterProvider.overrideWithValue(fakeWriter),
+            exportOpenerProvider.overrideWithValue(fakeOpener),
+          ],
+          child: const MaterialApp(home: TransactionsView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('tx_export_csv_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Export'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.exportSuccess), findsOneWidget);
+      expect(find.byKey(const Key('export_notif_open_button')), findsOneWidget);
+      expect(
+        find.byKey(const Key('export_notif_show_folder_button')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('export_notif_open_button')));
+      await tester.pumpAndSettle();
+      expect(fakeOpener.openedPaths.single, contains('/tmp/'));
+      expect(fakeOpener.openedMimeTypes.single, equals('text/csv'));
+
+      await tester.tap(
+        find.byKey(const Key('export_notif_show_folder_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(fakeOpener.shownFolderPaths.single, contains('/tmp/'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _FakeTxExportOpener implements ExportOpener {
+  final List<String> openedPaths = [];
+  final List<String?> openedMimeTypes = [];
+  final List<String> shownFolderPaths = [];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<OpenResult> openDocument(String filePath, {String? mimeType}) async {
+    openedPaths.add(filePath);
+    openedMimeTypes.add(mimeType);
+    return const OpenResult(success: true, message: 'Opened');
+  }
+
+  @override
+  Future<OpenResult> showInFolder(String filePath) async {
+    shownFolderPaths.add(filePath);
+    return const OpenResult(success: true, message: 'Opened folder');
+  }
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -9,6 +10,8 @@ import 'package:bookkeeping_app/data/models/transaction_model.dart';
 import 'package:bookkeeping_app/data/repositories/local_preferences_repository.dart';
 import 'package:bookkeeping_app/data/repositories/persistent_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/persistent_transactions_repository.dart';
+import 'package:bookkeeping_app/data/services/export_writer_io.dart';
+import 'package:bookkeeping_app/data/services/import_reader_io.dart';
 import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/filter_criteria.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
@@ -486,6 +489,267 @@ void main() {
       expect(loadedPrefs.hideNetBalance, isTrue);
       expect(loadedPrefs.hideCreditBalance, isTrue);
       expect(loadedPrefs.hideDebtBalance, isFalse);
+    });
+
+    test('PersistentFriendsRepository.replaceAll persists across restart, rejects batch duplicates, and rolls back on StorageFailure', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo = PersistentFriendsRepository(prefs);
+
+      final alice = Friend(
+        id: 'f1',
+        name: 'Alice',
+        email: 'alice@example.com',
+        phone: '+1 555-0001',
+        createdAt: DateTime(2026, 1, 1),
+      );
+      final bob = Friend(
+        id: 'f2',
+        name: 'Bob',
+        email: 'bob@example.com',
+        phone: '+1 555-0002',
+        createdAt: DateTime(2026, 1, 2),
+      );
+      await repo.addFriend(alice);
+
+      final emitted = <List<Friend>>[];
+      final sub = repo.watchFriends().listen(emitted.add);
+
+      await repo.replaceAll([alice, bob]);
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last.map((f) => f.id), equals(['f1', 'f2']));
+
+      final reloaded = PersistentFriendsRepository(prefs);
+      expect(
+        (await reloaded.getFriends()).map((f) => f.id),
+        equals(['f1', 'f2']),
+      );
+
+      // Duplicate ID, normalized name, email, or phone in batch throws DuplicateFailure without mutating cache
+      final duplicateBatches = <List<Friend>>[
+        [alice, bob.copyWith(id: 'f1')],
+        [alice, bob.copyWith(name: ' alice ')],
+        [alice, bob.copyWith(email: 'ALICE@EXAMPLE.COM')],
+        [alice, bob.copyWith(phone: '15550001')],
+      ];
+      for (final batch in duplicateBatches) {
+        await expectLater(
+          () => repo.replaceAll(batch),
+          throwsA(isA<DuplicateFailure>()),
+        );
+      }
+      expect((await repo.getFriends()).map((f) => f.id), equals(['f1', 'f2']));
+      await sub.cancel();
+
+      // StorageFailure rollback on replaceAll
+      final mockPrefs = MockSharedPreferences();
+      when(() => mockPrefs.getString('bookkeeping_friends_store_v1'))
+          .thenReturn(jsonEncode([FriendModel.toJson(alice)]));
+      when(() => mockPrefs.setString('bookkeeping_friends_store_v1', any()))
+          .thenAnswer((_) async => false);
+
+      final mockRepo = PersistentFriendsRepository(mockPrefs);
+      await expectLater(
+        () => mockRepo.replaceAll([bob]),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await mockRepo.getFriends()).map((f) => f.id), equals(['f1']));
+    });
+
+    test('PersistentTransactionsRepository.replaceAll persists across restart and rolls back on StorageFailure', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo = PersistentTransactionsRepository(prefs);
+
+      final tx1 = Transaction(
+        id: 'tx1',
+        friendId: 'f1',
+        description: 'Lunch',
+        amountMinor: 1500,
+        direction: TransactionDirection.owes,
+        date: DateTime(2026, 2, 1),
+        createdAt: DateTime(2026, 2, 1),
+      );
+      final tx2 = Transaction(
+        id: 'tx2',
+        friendId: 'f1',
+        description: 'Dinner',
+        amountMinor: 2500,
+        direction: TransactionDirection.owedToUser,
+        date: DateTime(2026, 2, 2),
+        createdAt: DateTime(2026, 2, 2),
+      );
+      await repo.addTransaction(tx1);
+
+      final emitted = <List<Transaction>>[];
+      final sub = repo.watchTransactions().listen(emitted.add);
+
+      await repo.replaceAll([tx1, tx2]);
+      await Future<void>.delayed(Duration.zero);
+      expect(emitted.last.map((t) => t.id), equals(['tx2', 'tx1']));
+
+      final reloaded = PersistentTransactionsRepository(prefs);
+      expect(
+        (await reloaded.getTransactions()).map((t) => t.id),
+        equals(['tx2', 'tx1']),
+      );
+      await sub.cancel();
+
+      // StorageFailure rollback on replaceAll
+      final mockPrefs = MockSharedPreferences();
+      when(() => mockPrefs.getString('bookkeeping_transactions_store_v1'))
+          .thenReturn(jsonEncode([TransactionModel.toJson(tx1)]));
+      when(
+        () => mockPrefs.setString('bookkeeping_transactions_store_v1', any()),
+      ).thenThrow(Exception('Disk write error'));
+
+      final mockRepo = PersistentTransactionsRepository(mockPrefs);
+      await expectLater(
+        () => mockRepo.replaceAll([tx2]),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect(
+        (await mockRepo.getTransactions()).map((t) => t.id),
+        equals(['tx1']),
+      );
+    });
+  });
+
+  group('IoImportReader Tests', () {
+    test('listSavedExportFiles matches extensions case-insensitively, skips non-files and unreadable/non-UTF-8 files, and pickImportFiles respects allowMultiple', () async {
+      final tempDir = await Directory.systemTemp.createTemp('io_import_test_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      await File('${tempDir.path}/backup.JSON').writeAsString('{"a":1}');
+      await File('${tempDir.path}/alice.csv').writeAsString('ID,Name\n');
+      await File('${tempDir.path}/notes.Md').writeAsString('# Title\n');
+      await File('${tempDir.path}/ignored.txt').writeAsString('ignore');
+      await File('${tempDir.path}/corrupt.json')
+          .writeAsBytes([0xFF, 0xFE, 0xFD]);
+      await Directory('${tempDir.path}/subdir.json').create();
+
+      final reader = IoImportReader(directoryResolver: () async => tempDir);
+
+      final listed = await reader.listSavedExportFiles(
+        allowedExtensions: ['.json', 'CSV', 'md'],
+      );
+      expect(
+        listed.map((f) => f.fileName),
+        equals(['alice.csv', 'backup.JSON', 'notes.Md']),
+      );
+      expect(listed[0].content, equals('ID,Name\n'));
+      expect(listed[1].content, equals('{"a":1}'));
+
+      expect(
+        await reader.listSavedExportFiles(allowedExtensions: const []),
+        isEmpty,
+      );
+
+      final pickedMulti = await reader.pickImportFiles(
+        allowedExtensions: ['json', 'csv'],
+        allowMultiple: true,
+      );
+      expect(pickedMulti, hasLength(2));
+
+      final pickedSingle = await reader.pickImportFiles(
+        allowedExtensions: ['json', 'csv'],
+        allowMultiple: false,
+      );
+      expect(pickedSingle, hasLength(1));
+
+      final emptyReader = IoImportReader(
+        directoryResolver: () async => Directory('${tempDir.path}/nonexistent'),
+      );
+      expect(
+        await emptyReader.listSavedExportFiles(allowedExtensions: ['json']),
+        isEmpty,
+      );
+      expect(
+        await emptyReader.pickImportFiles(allowedExtensions: ['json']),
+        isNull,
+      );
+    });
+
+    test('readFilesFromPaths reads valid files and throws ValidationFailure on invalid paths or non-UTF-8 content', () async {
+      final tempDir = await Directory.systemTemp.createTemp('io_paths_test_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final validFile = File('${tempDir.path}/valid.csv');
+      await validFile.writeAsString('ID,Date\n1,2026-04-01\n');
+      final binaryFile = File('${tempDir.path}/binary.json');
+      await binaryFile.writeAsBytes([0xFF, 0xFE, 0x00]);
+
+      const reader = IoImportReader();
+      final payloads = await reader.readFilesFromPaths([validFile.path]);
+      expect(payloads, hasLength(1));
+      expect(payloads.single.fileName, equals('valid.csv'));
+      expect(payloads.single.content, equals('ID,Date\n1,2026-04-01\n'));
+
+      await expectLater(
+        () => reader.readFilesFromPaths(const []),
+        throwsA(isA<ValidationFailure>()),
+      );
+      await expectLater(
+        () => reader.readFilesFromPaths(const ['   ']),
+        throwsA(isA<ValidationFailure>()),
+      );
+      await expectLater(
+        () => reader.readFilesFromPaths(['${tempDir.path}/missing.json']),
+        throwsA(isA<ValidationFailure>()),
+      );
+      await expectLater(
+        () => reader.readFilesFromPaths([tempDir.path]),
+        throwsA(isA<ValidationFailure>()),
+      );
+      await expectLater(
+        () => reader.readFilesFromPaths([binaryFile.path]),
+        throwsA(anyOf(isA<ValidationFailure>(), isA<StorageFailure>())),
+      );
+    });
+
+    test('IoExportWriter writes to Book-keep subfolder and IoImportReader discovers files in Book-keep first', () async {
+      final tempDir = await Directory.systemTemp.createTemp('book_keep_dir_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final writer = IoExportWriter(directoryResolver: () async => tempDir);
+      final res = await writer.writeExport(
+        fileName: 'sub/Alice:Summary?.md',
+        content: '# Alice Summary\n',
+        mimeType: 'text/markdown',
+      );
+
+      expect(res.success, isTrue);
+      expect(res.filePath, isNotNull);
+      expect(res.filePath!, contains('/Book-keep/'));
+      expect(
+        res.message,
+        equals('Exported to Book-keep/sub_Alice_Summary_.md'),
+      );
+      expect(await Directory('${tempDir.path}/Book-keep').exists(), isTrue);
+      expect(await File(res.filePath!).exists(), isTrue);
+
+      // Legacy root file alongside Book-keep file -> both Book-keep and root exports are discovered
+      await File('${tempDir.path}/legacy.csv').writeAsString('legacy');
+
+      final reader = IoImportReader(directoryResolver: () async => tempDir);
+      final discovered = await reader.listSavedExportFiles(
+        allowedExtensions: const ['md', 'csv'],
+      );
+      expect(
+        discovered.map((f) => f.fileName),
+        equals(['legacy.csv', 'sub_Alice_Summary_.md']),
+      );
+      expect(discovered.last.content, equals('# Alice Summary\n'));
     });
   });
 }

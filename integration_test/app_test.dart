@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:bookkeeping_app/app/router.dart';
 import 'package:bookkeeping_app/core/constants/app_strings.dart';
+import 'package:bookkeeping_app/data/services/data_export_service.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
 import 'package:bookkeeping_app/features/settings/settings_view.dart';
@@ -1253,6 +1254,300 @@ void main() {
         expect(prefs2.userEmail, equals('devon@example.com'));
         expect(prefs2.userBankAccounts.first.bankName, equals('Citi'));
         expect(prefs2.hideDebtBalance, isFalse);
+      },
+    );
+
+    testWidgets(
+      '11. Export & Import Round-Trip (Per-Individual CSV, Tabulated Markdown, JSON), Merge Integrity, Friend-Scoped Guard, and Cold-Restart Persistence',
+      (tester) async {
+        final alice = Friend(
+          id: 'f_alice',
+          name: 'Alice Johnson',
+          email: 'alice@example.com',
+          createdAt: DateTime.utc(2026, 1, 1),
+        );
+        final bob = Friend(
+          id: 'f_bob',
+          name: 'Bob Smith',
+          createdAt: DateTime.utc(2026, 1, 2),
+        );
+        final txAlice1 = Transaction(
+          id: 'tx_a1',
+          friendId: 'f_alice',
+          description: 'Alice Dinner',
+          amountMinor: 4000,
+          direction: TransactionDirection.owedToUser,
+          date: DateTime.utc(2026, 5, 1),
+          createdAt: DateTime.utc(2026, 5, 1),
+        );
+        final txBob1 = Transaction(
+          id: 'tx_b1',
+          friendId: 'f_bob',
+          description: 'Bob Taxi',
+          amountMinor: 1500,
+          direction: TransactionDirection.owes,
+          date: DateTime.utc(2026, 5, 2),
+          createdAt: DateTime.utc(2026, 5, 2),
+        );
+
+        // Session 1: Export per-individual CSVs, tabulated Markdown, JSON, and friend-scoped CSV
+        final session1 = await E2eHarness.createSession(
+          initialPrefs: {'pref_onboarding_completed': true},
+          seedFriends: [alice, bob],
+          seedTransactions: [txAlice1, txBob1],
+        );
+        await E2eHarness.launchApp(tester, session1);
+
+        await E2eHarness.tapNavTab(tester, 'Settings');
+
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_export_individual_csv_tile')),
+        );
+        await E2eHarness.tapDialogButton(tester, 'Export');
+        expect(session1.exportWriter.exportedFiles, hasLength(2));
+        expect(find.text('Exported 2 individual CSV files!'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_export_markdown_tile')),
+        );
+        expect(find.byKey(const Key('export_preview_text')), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const Key('export_preview_save_button')),
+        );
+        await tester.tap(find.byKey(const Key('export_preview_save_button')));
+        await tester.pumpAndSettle();
+        final exportedMarkdown = session1.exportWriter.lastContent!;
+        expect(exportedMarkdown, contains('Alice Johnson'));
+        expect(exportedMarkdown, contains('Bob Smith'));
+        await tester.tap(find.byKey(const Key('export_preview_close_button')));
+        await tester.pumpAndSettle();
+
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_export_json_tile')),
+        );
+        await E2eHarness.tapDialogButton(tester, 'Export');
+        final exportedJson = session1.exportWriter.lastContent!;
+        expect(exportedJson, contains('"schemaVersion": 1'));
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        // Export Alice-only CSV from Friend Detail
+        await E2eHarness.tapNavTab(tester, 'Friends');
+        await tester.tap(find.text('Alice Johnson'));
+        await tester.pumpAndSettle();
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('friend_detail_export_button')),
+        );
+        await tester.tap(find.byKey(const Key('friend_export_format_csv')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('friend_export_save_button')),
+        );
+        await tester.tap(find.byKey(const Key('friend_export_save_button')));
+        await tester.pumpAndSettle();
+        final exportedAliceCsv = session1.exportWriter.lastContent!;
+        expect(exportedAliceCsv, contains('FRIEND,f_alice,'));
+        expect(exportedAliceCsv, contains(',f_alice,Alice Johnson,'));
+        await tester.tap(find.byKey(const Key('friend_export_close_button')));
+        await tester.pumpAndSettle();
+
+        // Tear down Session 1 cleanly
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+
+        // Session 2: Pre-existing Charlie ($100 owedToUser) + merge imports + cold restart
+        final charlie = Friend(
+          id: 'f_charlie',
+          name: 'Charlie Brown',
+          createdAt: DateTime.utc(2026, 1, 10),
+        );
+        final txCharlie = Transaction(
+          id: 'tx_c1',
+          friendId: 'f_charlie',
+          description: 'Charlie Rent',
+          amountMinor: 10000,
+          direction: TransactionDirection.owedToUser,
+          date: DateTime.utc(2026, 5, 3),
+          createdAt: DateTime.utc(2026, 5, 3),
+        );
+        final session2 = await E2eHarness.createSession(
+          initialPrefs: {'pref_onboarding_completed': true},
+          seedFriends: [charlie],
+          seedTransactions: [txCharlie],
+        );
+        await E2eHarness.launchApp(tester, session2);
+        expect(find.text('+\$100.00'), findsWidgets);
+
+        // Import Tabulated Markdown from Settings -> merges Alice (+40) & Bob (-15) with Charlie (+100) => +$125.00
+        await E2eHarness.tapNavTab(tester, 'Settings');
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_import_data_tile')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('import_content_field')),
+          exportedMarkdown,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('import_submit_button')),
+        );
+        await tester.tap(find.byKey(const Key('import_submit_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Imported 2 friends and 2 transactions.'),
+          findsOneWidget,
+        );
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        await E2eHarness.tapNavTab(tester, 'Home');
+        expect(find.text('+\$125.00'), findsOneWidget);
+
+        // Friend-scoped import on Alice: rejects Bob JSON, accepts new Alice tx (+$20) -> $60.00
+        await E2eHarness.tapNavTab(tester, 'Friends');
+        expect(find.text('Charlie Brown'), findsOneWidget);
+        expect(find.text('Alice Johnson'), findsOneWidget);
+        expect(find.text('Bob Smith'), findsOneWidget);
+
+        await tester.tap(find.text('Alice Johnson'));
+        await tester.pumpAndSettle();
+        expect(find.text('\$40.00'), findsOneWidget);
+
+        final exportHelper = DataExportService(session2.exportWriter);
+        final bobOnlyJson = exportHelper.generateFriendBackupJson(
+          friend: bob,
+          transactions: [txBob1],
+        );
+        final aliceExtraJson = exportHelper.generateFriendBackupJson(
+          friend: alice,
+          transactions: [
+            Transaction(
+              id: 'tx_a2',
+              friendId: 'f_alice',
+              description: 'Alice Brunch',
+              amountMinor: 2000,
+              direction: TransactionDirection.owedToUser,
+              date: DateTime.utc(2026, 5, 4),
+              createdAt: DateTime.utc(2026, 5, 4),
+            ),
+          ],
+        );
+
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('friend_detail_import_button')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('import_content_field')),
+          bobOnlyJson,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('import_submit_button')),
+        );
+        await tester.tap(find.byKey(const Key('import_submit_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('import_error_banner')), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('import_content_field')),
+          aliceExtraJson,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('import_submit_button')),
+        );
+        await tester.tap(find.byKey(const Key('import_submit_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('\$60.00'), findsOneWidget);
+        expect(find.text('Alice Brunch'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // Multi-part CSV import from Settings: Alice CSV (idempotent skip) + Diana CSV (+$10)
+        final diana = Friend(
+          id: 'f_diana',
+          name: 'Diana Prince',
+          createdAt: DateTime.utc(2026, 1, 12),
+        );
+        final txDiana = Transaction(
+          id: 'tx_d1',
+          friendId: 'f_diana',
+          description: 'Diana Ticket',
+          amountMinor: 1000,
+          direction: TransactionDirection.owedToUser,
+          date: DateTime.utc(2026, 5, 5),
+          createdAt: DateTime.utc(2026, 5, 5),
+        );
+        final dianaCsv = exportHelper
+            .generatePerIndividualCsvs(
+              friends: [diana],
+              transactions: [txDiana],
+            )
+            .single
+            .content;
+
+        await E2eHarness.tapNavTab(tester, 'Settings');
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_import_data_tile')),
+        );
+        await tester.tap(find.byKey(const Key('import_format_csv')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('import_content_field')),
+          exportedAliceCsv,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('import_add_csv_part_button')),
+        );
+        await tester.tap(find.byKey(const Key('import_add_csv_part_button')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('import_content_field')),
+          dianaCsv,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('import_submit_button')),
+        );
+        await tester.tap(find.byKey(const Key('import_submit_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Imported 1 friend and 1 transaction (1 skipped).'),
+          findsOneWidget,
+        );
+
+        // Cold restart: verify all 4 friends, 5 transactions, and +$155.00 net survive restart
+        final session3 = await E2eHarness.restartApp(tester, session2);
+        expect(find.text('+\$155.00'), findsOneWidget);
+
+        await E2eHarness.tapNavTab(tester, 'Friends');
+        expect(find.text('Alice Johnson'), findsOneWidget);
+        expect(find.text('Bob Smith'), findsOneWidget);
+        expect(find.text('Charlie Brown'), findsOneWidget);
+        expect(find.text('Diana Prince'), findsOneWidget);
+
+        await tester.tap(find.text('Alice Johnson'));
+        await tester.pumpAndSettle();
+        expect(find.text('\$60.00'), findsOneWidget);
+        expect(find.text('Alice Dinner'), findsOneWidget);
+        expect(find.text('Alice Brunch'), findsOneWidget);
+
+        expect(await session3.friendsRepo.getFriends(), hasLength(4));
+        expect(await session3.transactionsRepo.getTransactions(), hasLength(5));
       },
     );
   });

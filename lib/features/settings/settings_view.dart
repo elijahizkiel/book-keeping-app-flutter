@@ -4,9 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:bookkeeping_app/app/providers.dart';
 import 'package:bookkeeping_app/app/theme/app_colors.dart';
 import 'package:bookkeeping_app/core/constants/app_strings.dart';
+import 'package:bookkeeping_app/core/errors/failures.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
 import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
+import 'package:bookkeeping_app/core/widgets/data_transfer_dialogs.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
@@ -68,7 +70,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           await ref.read(friendsRepositoryProvider).getFriends();
       final friendNames = {for (final f in friends) f.id: f.name};
 
-      await ref
+      final result = await ref
           .read(dataExportServiceProvider)
           .exportTransactionsCsv(
             transactions: txs,
@@ -78,9 +80,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             currencySymbol: prefs.currencySymbol,
           );
       if (mounted) {
-        ScaffoldMessenger.of(
+        showExportCompletionSnackBar(
           context,
-        ).showSnackBar(const SnackBar(content: Text(AppStrings.exportSuccess)));
+          message: result.success
+              ? AppStrings.exportSuccess
+              : (result.message.trim().isNotEmpty
+                    ? result.message
+                    : AppStrings.exportFailure),
+          filePath: result.success ? result.filePath : null,
+          mimeType: 'text/csv',
+          opener: ref.read(exportOpenerProvider),
+        );
       }
     } catch (_) {
       if (mounted) {
@@ -116,7 +126,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           ref.read(allTransactionsProvider).value ??
           await ref.read(transactionsRepositoryProvider).getTransactions(null);
 
-      await ref
+      final result = await ref
           .read(dataExportServiceProvider)
           .exportFullBackupJson(
             friends: friends,
@@ -124,9 +134,17 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             preferences: prefs,
           );
       if (mounted) {
-        ScaffoldMessenger.of(
+        showExportCompletionSnackBar(
           context,
-        ).showSnackBar(const SnackBar(content: Text(AppStrings.exportSuccess)));
+          message: result.success
+              ? AppStrings.exportSuccess
+              : (result.message.trim().isNotEmpty
+                    ? result.message
+                    : AppStrings.exportFailure),
+          filePath: result.success ? result.filePath : null,
+          mimeType: 'application/json',
+          opener: ref.read(exportOpenerProvider),
+        );
       }
     } catch (_) {
       if (mounted) {
@@ -139,6 +157,140 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
         setState(() => _isExporting = false);
       }
     }
+  }
+
+  Future<void> _exportPerIndividualCsvs(UserPreferences prefs) async {
+    if (_isExporting) return;
+
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Export Per-Individual CSVs?',
+      message: 'Each friend will be exported to a separate CSV file with their profile and transactions. Do you want to proceed?',
+      confirmLabel: 'Export',
+      icon: Icons.folder_copy_outlined,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _isExporting = true);
+    try {
+      final List<Friend> friends =
+          ref.read(friendsListProvider).value ??
+          await ref.read(friendsRepositoryProvider).getFriends();
+      final List<Transaction> txs =
+          ref.read(allTransactionsProvider).value ??
+          await ref.read(transactionsRepositoryProvider).getTransactions(null);
+
+      final result = await ref
+          .read(dataExportServiceProvider)
+          .exportPerIndividualCsvs(
+            friends: friends,
+            transactions: txs,
+            currencyCode: prefs.currencyCode,
+            currencySymbol: prefs.currencySymbol,
+          );
+      if (mounted) {
+        showExportCompletionSnackBar(
+          context,
+          message: result.message.trim().isNotEmpty
+              ? result.message
+              : (result.success
+                    ? AppStrings.exportSuccess
+                    : AppStrings.exportFailure),
+          filePath: result.success && result.files.isNotEmpty
+              ? result.files.first.filePath
+              : null,
+          mimeType: 'text/csv',
+          fileCount: result.files.length,
+          opener: ref.read(exportOpenerProvider),
+        );
+      }
+    } on Failure catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(AppStrings.exportFailure)));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isExporting = false);
+      }
+    }
+  }
+
+  Future<void> _exportMarkdownPreview(UserPreferences prefs) async {
+    if (_isExporting) return;
+
+    setState(() => _isExporting = true);
+    late final String markdown;
+    late final List<Friend> friends;
+    late final List<Transaction> txs;
+    try {
+      friends =
+          ref.read(friendsListProvider).value ??
+          await ref.read(friendsRepositoryProvider).getFriends();
+      txs =
+          ref.read(allTransactionsProvider).value ??
+          await ref.read(transactionsRepositoryProvider).getTransactions(null);
+
+      markdown = ref
+          .read(dataExportServiceProvider)
+          .generateTabulatedMarkdown(
+            friends: friends,
+            transactions: txs,
+            currencyCode: prefs.currencyCode,
+            currencySymbol: prefs.currencySymbol,
+          );
+    } on Failure catch (e) {
+      if (mounted) {
+        setState(() => _isExporting = false);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isExporting = false);
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(AppStrings.exportFailure)));
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() => _isExporting = false);
+
+    await showExportPreviewDialog(
+      context,
+      title: AppStrings.exportMarkdownTitle,
+      subtitle: 'Tabulated Markdown tables',
+      content: markdown,
+      saveButtonLabel: 'Save File (.md)',
+      onSaveFile: () => ref
+          .read(dataExportServiceProvider)
+          .exportTabulatedMarkdown(
+            friends: friends,
+            transactions: txs,
+            currencyCode: prefs.currencyCode,
+            currencySymbol: prefs.currencySymbol,
+          ),
+    );
+  }
+
+  Future<void> _openImportDialog() async {
+    final summary = await showImportDataDialog(context);
+    if (summary == null || !mounted) return;
+
+    ref.invalidate(friendsListProvider);
+    ref.invalidate(allTransactionsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(formatImportSummaryMessage(summary))),
+    );
   }
 
   Future<void> _confirmAndResetAll() async {
@@ -653,6 +805,145 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
                       Icons.chevron_right_rounded,
                       color: AppColors.textSecondary(context),
                     ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            AppCard(
+              key: const Key('settings_export_individual_csv_tile'),
+              onTap: _isExporting
+                  ? null
+                  : () => _exportPerIndividualCsvs(prefs),
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.folder_copy_outlined,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.exportPerIndividualCsvTitle,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        Text(
+                          AppStrings.exportPerIndividualCsvSubtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_isExporting)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.textSecondary(context),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            AppCard(
+              key: const Key('settings_export_markdown_tile'),
+              onTap: _isExporting ? null : () => _exportMarkdownPreview(prefs),
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.description_outlined,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.exportMarkdownTitle,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        Text(
+                          AppStrings.exportMarkdownSubtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_isExporting)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: AppColors.textSecondary(context),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            AppCard(
+              key: const Key('settings_import_data_tile'),
+              onTap: _isExporting ? null : _openImportDialog,
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.file_download_outlined,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          AppStrings.importDataTitle,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        Text(
+                          AppStrings.importDataSubtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textSecondary(context),
+                  ),
                 ],
               ),
             ),
