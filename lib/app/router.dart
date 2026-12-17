@@ -163,8 +163,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/friends/edit/:id',
-        // TODO(Phase 4): pass friendId: state.pathParameters['id'] once AddFriendView supports editing.
-        builder: (context, state) => const AddFriendView(),
+        builder: (context, state) {
+          final id = state.pathParameters['id'];
+          return AddFriendView(friendId: id);
+        },
       ),
       GoRoute(
         path: '/friends/detail/:id',

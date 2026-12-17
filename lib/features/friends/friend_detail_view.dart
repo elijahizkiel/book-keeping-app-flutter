@@ -1,246 +1,578 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:bookkeeping_app/app/providers.dart';
 import 'package:bookkeeping_app/app/theme/app_colors.dart';
-import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
+import 'package:bookkeeping_app/core/constants/app_strings.dart';
 import 'package:bookkeeping_app/core/formatting/date_formatter.dart';
+import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
+import 'package:bookkeeping_app/core/widgets/activity_tile.dart';
 import 'package:bookkeeping_app/core/widgets/app_button.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
-import 'package:bookkeeping_app/core/widgets/balance_pill.dart';
+import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
 import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
+import 'package:bookkeeping_app/core/widgets/error_state.dart';
+import 'package:bookkeeping_app/core/widgets/loading_state.dart';
+import 'package:bookkeeping_app/domain/entities/friend.dart';
+import 'package:bookkeeping_app/domain/entities/transaction.dart';
 
-class FriendDetailView extends ConsumerWidget {
+class FriendDetailView extends ConsumerStatefulWidget {
   final String friendId;
 
   const FriendDetailView({super.key, required this.friendId});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<FriendDetailView> createState() => _FriendDetailViewState();
+}
+
+class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
+  bool _isMutating = false;
+
+  void _navigate(BuildContext context, String location) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(location);
+    }
+  }
+
+  void _goBack(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null && router.canPop()) {
+      router.pop();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else if (router != null) {
+      router.go('/friends');
+    }
+  }
+
+  Future<void> _refresh() async {
+    ref.invalidate(friendsListProvider);
+    ref.invalidate(allTransactionsProvider);
+    await Future.wait([
+      ref.read(friendsListProvider.future).catchError((_) => <Friend>[]),
+      ref
+          .read(allTransactionsProvider.future)
+          .catchError((_) => <Transaction>[]),
+    ]);
+  }
+
+  Future<void> _confirmAndSettleAll(Friend friend) async {
+    if (_isMutating) return;
+
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Settle All Balances?',
+      message: 'Mark all pending transactions with ${friend.name} as settled?',
+      confirmLabel: 'Settle All',
+      icon: Icons.done_all_rounded,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _isMutating = true);
+    try {
+      await ref
+          .read(allTransactionsProvider.notifier)
+          .settleAllForFriend(friend.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('All balances with ${friend.name} settled')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to settle balances: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  Future<void> _confirmAndDeleteFriend(Friend friend) async {
+    if (_isMutating) return;
+
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete Friend?',
+      message:
+          'Are you sure you want to delete ${friend.name}? This will also permanently delete all associated transactions.',
+      confirmLabel: AppStrings.delete,
+      isDestructive: true,
+      icon: Icons.delete_outline_rounded,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _isMutating = true);
+    try {
+      await ref.read(friendsListProvider.notifier).deleteFriend(friend.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('${friend.name} deleted')));
+        _goBack(context);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to delete friend: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isMutating = false);
+      }
+    }
+  }
+
+  String _groupHeaderLabel(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(date.year, date.month, date.day);
+    final diff = today.difference(target).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Yesterday';
+    return DateFormat('MMMM yyyy').format(date);
+  }
+
+  List<_HistoryEntry> _buildGroupedHistory(List<Transaction> txs) {
+    final sorted = List<Transaction>.from(txs)
+      ..sort((a, b) => b.date.compareTo(a.date));
+
+    final entries = <_HistoryEntry>[];
+    String? lastHeader;
+    for (final tx in sorted) {
+      final header = _groupHeaderLabel(tx.date);
+      if (header != lastHeader) {
+        entries.add(_HistoryEntry.header(header));
+        lastHeader = header;
+      }
+      entries.add(_HistoryEntry.transaction(tx));
+    }
+    return entries;
+  }
+
+  IconData _categoryIconFor(String category) {
+    final lower = category.toLowerCase();
+    if (lower.contains('food') ||
+        lower.contains('drink') ||
+        lower.contains('dinner') ||
+        lower.contains('lunch') ||
+        lower.contains('coffee')) {
+      return Icons.restaurant_rounded;
+    }
+    if (lower.contains('grocer') || lower.contains('shop')) {
+      return Icons.shopping_cart_outlined;
+    }
+    if (lower.contains('travel') ||
+        lower.contains('uber') ||
+        lower.contains('gas') ||
+        lower.contains('ride')) {
+      return Icons.directions_car_outlined;
+    }
+    if (lower.contains('movie') || lower.contains('entertain')) {
+      return Icons.movie_outlined;
+    }
+    if (lower.contains('rent') || lower.contains('bill')) {
+      return Icons.receipt_long_outlined;
+    }
+    return Icons.payments_outlined;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final friendsAsync = ref.watch(friendsListProvider);
-    final transactionsAsync = ref.watch(transactionsListProvider);
-    final balance = ref.watch(friendBalanceProvider(friendId));
+    final transactionsAsync = ref.watch(allTransactionsProvider);
+    final balance = ref.watch(friendBalanceProvider(widget.friendId));
     final prefs = ref.watch(preferencesStateProvider);
 
+    final currentFriend = friendsAsync.maybeWhen(
+      data: (friends) {
+        for (final candidate in friends) {
+          if (candidate.id == widget.friendId) return candidate;
+        }
+        return null;
+      },
+      orElse: () => null,
+    );
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Friend Profile')),
-      body: friendsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(child: Text('Error: $err')),
-        data: (friends) {
-          final friend = friends.cast().firstWhere(
-            (f) => f.id == friendId,
-            orElse: () => null,
-          );
-
-          if (friend == null) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.person_off, size: 64, color: Colors.grey),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Friend not found',
-                    style: TextStyle(fontSize: 18),
+      appBar: AppBar(
+        title: const Text('Friend Profile'),
+        actions: [
+          if (currentFriend != null)
+            PopupMenuButton<String>(
+              key: const Key('friend_detail_menu_button'),
+              tooltip: 'Friend options',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (action) {
+                if (action == 'edit') {
+                  _navigate(context, '/friends/edit/${currentFriend.id}');
+                } else if (action == 'delete') {
+                  _confirmAndDeleteFriend(currentFriend);
+                }
+              },
+              itemBuilder: (context) => [
+                const PopupMenuItem(
+                  value: 'edit',
+                  child: Row(
+                    children: [
+                      Icon(Icons.edit_outlined, size: 20),
+                      SizedBox(width: 10),
+                      Text('Edit Friend'),
+                    ],
                   ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () => context.pop(),
-                    child: const Text('Go Back'),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          final friendTxs = transactionsAsync.maybeWhen(
-            data: (txs) => txs.where((t) => t.friendId == friendId).toList(),
-            orElse: () => [],
-          );
-
-          return ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              // Friend Header Profile Card
-              Center(
-                child: Column(
-                  children: [
-                    AvatarBadge(initials: friend.initials, radius: 36),
-                    const SizedBox(height: 12),
-                    Text(
-                      friend.name,
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                ),
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: AppColors.debtForeground(context),
                       ),
-                    ),
-                    if (friend.email != null) ...[
-                      const SizedBox(height: 4),
+                      const SizedBox(width: 10),
                       Text(
-                        friend.email!,
-                        style: const TextStyle(color: Colors.grey),
+                        'Delete Friend',
+                        style: TextStyle(
+                          color: AppColors.debtForeground(context),
+                        ),
                       ),
                     ],
-                    const SizedBox(height: 16),
-                    // Per-Friend Net Balance Card
-                    AppCard(
-                      backgroundColor: balance.isZero
-                          ? Colors.grey.shade100
-                          : (balance.isNegative
-                                ? AppColors.debtLight
-                                : AppColors.creditLight),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 16,
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            balance.isZero
-                                ? 'All Settled Up'
-                                : (balance.isNegative
-                                      ? 'You owe ${friend.name}'
-                                      : '${friend.name} owes you'),
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: balance.isZero
-                                  ? Colors.grey.shade700
-                                  : (balance.isNegative
-                                        ? AppColors.debt
-                                        : AppColors.credit),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            MoneyFormatter.format(
-                              balance.netBalanceMinor.abs(),
-                              currencyCode: prefs.currencyCode,
-                              symbol: prefs.currencySymbol,
-                            ),
-                            style: TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              color: balance.isZero
-                                  ? Colors.grey.shade800
-                                  : (balance.isNegative
-                                        ? AppColors.debt
-                                        : AppColors.credit),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Action Buttons
-              Row(
-                children: [
-                  Expanded(
-                    child: AppButton(
-                      label: 'Add Expense',
-                      icon: Icons.add,
-                      onPressed: () => context.push(
-                        '/transactions/new?friendId=${friend.id}',
-                      ),
-                    ),
                   ),
-                  if (!balance.isZero) ...[
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: AppButton(
-                        label: 'Settle All',
-                        variant: AppButtonVariant.secondary,
-                        icon: Icons.done_all,
-                        onPressed: () async {
-                          await ref
-                              .read(transactionsListProvider.notifier)
-                              .settleAllForFriend(friend.id);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'All balances with ${friend.name} settled',
-                                ),
+                ),
+              ],
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: friendsAsync.when(
+          loading: () => const LoadingState(message: 'Loading profile...'),
+          error: (err, _) => ErrorState(
+            message: 'Could not load friend profile: $err',
+            onRetry: () => ref.invalidate(friendsListProvider),
+          ),
+          data: (friends) {
+            Friend? friend;
+            for (final candidate in friends) {
+              if (candidate.id == widget.friendId) {
+                friend = candidate;
+                break;
+              }
+            }
+
+            if (friend == null) {
+              return EmptyStateView(
+                icon: Icons.person_off_outlined,
+                title: 'Friend not found',
+                message:
+                    'This friend may have been deleted or the link is invalid.',
+                actionLabel: AppStrings.goBack,
+                onAction: () => _goBack(context),
+              );
+            }
+
+            final resolvedFriend = friend;
+            final cardBg = balance.isZero
+                ? AppColors.neutralSurface(context)
+                : (balance.isNegative
+                      ? AppColors.debtSurface(context)
+                      : AppColors.creditSurface(context));
+            final cardFg = balance.isZero
+                ? AppColors.textSecondary(context)
+                : (balance.isNegative
+                      ? AppColors.debtForeground(context)
+                      : AppColors.creditForeground(context));
+            final balanceLabel = balance.isZero
+                ? 'All Settled Up'
+                : (balance.isNegative
+                      ? 'You owe ${resolvedFriend.name}'
+                      : '${resolvedFriend.name} owes you');
+
+            final email = resolvedFriend.email?.trim();
+            final phone = resolvedFriend.phone?.trim();
+
+            return RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(20),
+                children: [
+                  // Friend Header Profile
+                  Center(
+                    child: Column(
+                      children: [
+                        AvatarBadge(
+                          initials: resolvedFriend.initials,
+                          imageUrl: resolvedFriend.avatarUrl,
+                          radius: 36,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          resolvedFriend.name,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        if (email != null && email.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.email_outlined,
+                                size: 15,
+                                color: AppColors.textSecondary(context),
                               ),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 32),
-
-              // Transaction History Ledger
-              const Text(
-                'Transaction History',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-
-              if (friendTxs.isEmpty)
-                const EmptyStateView(
-                  icon: Icons.receipt_long,
-                  title: 'No Shared Transactions',
-                  message: 'No transactions logged with this friend yet.',
-                )
-              else
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: friendTxs.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final tx = friendTxs[index];
-                    return AppCard(
-                      onTap: () =>
-                          context.push('/transactions/detail/${tx.id}'),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  tx.description,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 15,
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  email,
+                                  style: TextStyle(
+                                    color: AppColors.textSecondary(context),
+                                    fontSize: 14,
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  DateFormatter.formatFull(tx.date),
-                                  style: const TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 13,
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (phone != null && phone.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.phone_outlined,
+                                size: 15,
+                                color: AppColors.textSecondary(context),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  phone,
+                                  style: TextStyle(
+                                    color: AppColors.textSecondary(context),
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+
+                        // Per-Friend Net Balance Card (theme-aware)
+                        SizedBox(
+                          width: double.infinity,
+                          child: AppCard(
+                            key: const Key('friend_detail_balance_card'),
+                            backgroundColor: cardBg,
+                            borderSide: BorderSide(
+                              color: cardFg.withValues(alpha: 0.25),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 16,
+                            ),
+                            semanticLabel:
+                                '$balanceLabel ${MoneyFormatter.format(balance.netBalanceMinor.abs(), currencyCode: prefs.currencyCode, symbol: prefs.currencySymbol)}',
+                            child: Column(
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      balance.isZero
+                                          ? Icons.check_circle_outline_rounded
+                                          : (balance.isNegative
+                                                ? Icons.arrow_downward_rounded
+                                                : Icons.arrow_upward_rounded),
+                                      size: 16,
+                                      color: cardFg,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        balanceLabel,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: cardFg,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    MoneyFormatter.format(
+                                      balance.netBalanceMinor.abs(),
+                                      currencyCode: prefs.currencyCode,
+                                      symbol: prefs.currencySymbol,
+                                    ),
+                                    style: TextStyle(
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w800,
+                                      color: cardFg,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          BalancePill(
-                            amountMinor: tx.amountMinor,
-                            isDebt: tx.isDebt,
-                            isSettled: tx.isSettled,
-                          ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Action Buttons
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppButton(
+                          key: const Key('friend_detail_add_expense_button'),
+                          label: 'Add Expense',
+                          icon: Icons.add_rounded,
+                          onPressed: _isMutating
+                              ? null
+                              : () => _navigate(
+                                  context,
+                                  '/transactions/new?friendId=${resolvedFriend.id}',
+                                ),
+                        ),
                       ),
-                    );
-                  },
-                ),
-            ],
-          );
-        },
+                      if (!balance.isZero) ...[
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: AppButton(
+                            key: const Key('friend_detail_settle_all_button'),
+                            label: 'Settle All',
+                            variant: AppButtonVariant.secondary,
+                            icon: Icons.done_all_rounded,
+                            isLoading: _isMutating,
+                            onPressed: () =>
+                                _confirmAndSettleAll(resolvedFriend),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 28),
+
+                  // Transaction History Ledger (from unfiltered allTransactionsProvider)
+                  Text(
+                    'Transaction History',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textPrimary(context),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  transactionsAsync.when(
+                    loading: () =>
+                        const LoadingState(message: 'Loading transactions...'),
+                    error: (err, _) => ErrorState(
+                      message: 'Could not load transactions: $err',
+                      onRetry: () => ref.invalidate(allTransactionsProvider),
+                    ),
+                    data: (allTxs) {
+                      final friendTxs = allTxs
+                          .where((t) => t.friendId == widget.friendId)
+                          .toList();
+
+                      if (friendTxs.isEmpty) {
+                        return const EmptyStateView(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'No Shared Transactions',
+                          message:
+                              'No transactions logged with this friend yet.',
+                        );
+                      }
+
+                      final historyEntries = _buildGroupedHistory(friendTxs);
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: historyEntries.map((entry) {
+                          if (entry.header != null) {
+                            return Semantics(
+                              header: true,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  top: 10,
+                                  bottom: 8,
+                                  left: 2,
+                                ),
+                                child: Text(
+                                  entry.header!,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.3,
+                                    color: AppColors.textSecondary(context),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+
+                          final tx = entry.transaction!;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: ActivityTile(
+                              title: tx.description,
+                              subtitle: tx.category,
+                              initials: resolvedFriend.initials,
+                              amountMinor: tx.amountMinor,
+                              isDebt: tx.isDebt,
+                              isSettled: tx.isSettled,
+                              categoryIcon: _categoryIconFor(tx.category),
+                              dateLabel: DateFormatter.formatFull(
+                                tx.date,
+                                format: prefs.dateFormatPreference,
+                              ),
+                              currencyCode: prefs.currencyCode,
+                              currencySymbol: prefs.currencySymbol,
+                              onTap: () => _navigate(
+                                context,
+                                '/transactions/detail/${tx.id}',
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
+}
+
+class _HistoryEntry {
+  final String? header;
+  final Transaction? transaction;
+
+  const _HistoryEntry.header(this.header) : transaction = null;
+  const _HistoryEntry.transaction(this.transaction) : header = null;
 }
