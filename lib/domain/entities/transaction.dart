@@ -19,6 +19,7 @@ class Transaction {
   final DateTime date;
   final String? notes;
   final DateTime createdAt;
+  final DateTime? updatedAt;
 
   const Transaction({
     required this.id,
@@ -31,6 +32,7 @@ class Transaction {
     required this.date,
     this.notes,
     required this.createdAt,
+    this.updatedAt,
   });
 
   bool get isSettled => status == SettlementStatus.settled;
@@ -49,6 +51,7 @@ class Transaction {
     DateTime? date,
     String? notes,
     DateTime? createdAt,
+    DateTime? updatedAt,
   }) {
     return Transaction(
       id: id ?? this.id,
@@ -61,6 +64,7 @@ class Transaction {
       date: date ?? this.date,
       notes: notes ?? this.notes,
       createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 

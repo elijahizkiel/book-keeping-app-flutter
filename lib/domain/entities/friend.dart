@@ -22,6 +22,19 @@ class Friend {
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
 
+  String get normalizedName => name.trim().toLowerCase();
+
+  String? get normalizedEmail {
+    final trimmed = email?.trim().toLowerCase();
+    return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
+  String? get normalizedPhone {
+    if (phone == null) return null;
+    final digits = phone!.replaceAll(RegExp(r'\D'), '');
+    return digits.isEmpty ? null : digits;
+  }
+
   Friend copyWith({
     String? id,
     String? name,

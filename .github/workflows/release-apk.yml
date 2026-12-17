@@ -1,7 +1,10 @@
 name: Build and Release Android APK
 
 on:
-  pull_request: 
+  push:
+    branches:
+      - master
+  pull_request:
     branches:
       - master
   workflow_dispatch:
@@ -36,6 +39,9 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
+      - name: Check Formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
       - name: Run Static Analysis
         run: flutter analyze
 
@@ -44,36 +50,35 @@ jobs:
 
       - name: Build Android Release APK
         run: flutter build apk --release
+
       - name: Verify APK
-        run: |  
-              APK="build/app/outputs/flutter-apk/app-release.apk"
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
 
-              echo "Checking APK file & size..."
-              ls -lh "$APK"
-          
-              echo "Checking APK integrity..."
-              test -f "$APK"
-              unzip -t "$APK"
-              BUILD_TOOLS=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          echo "Checking APK file & size..."
+          ls -lh "$APK"
 
-              "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$APK"
-              
-              echo "Checking APK signature..."
-              $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)/apksigner verify --verbose "$APK"
-          
-              echo "Checking APK hash..."
-              sha256sum "$APK"
+          echo "Checking APK integrity..."
+          test -f "$APK"
+          unzip -t "$APK"
 
-              ls -lh "$APK"
-        
+          echo "Checking APK signature..."
+          BUILD_TOOLS=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --verbose "$APK"
+
+          echo "Checking APK hash..."
+          sha256sum "$APK"
+
       - name: Determine Release Tag & Version
         id: versioning
+        if: github.event_name != 'pull_request'
         run: |
           VERSION="v1.0.${{ github.run_number }}"
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           echo "title=Release $VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK to GitHub Releases
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.versioning.outputs.tag }}

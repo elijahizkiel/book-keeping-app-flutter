@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:bookkeeping_app/app/providers.dart';
 import 'package:bookkeeping_app/features/splash/splash_view.dart';
 import 'package:bookkeeping_app/features/onboarding/onboarding_view.dart';
 import 'package:bookkeeping_app/features/dashboard/dashboard_view.dart';
@@ -14,10 +15,42 @@ import 'package:bookkeeping_app/features/settings/settings_view.dart';
 import 'package:bookkeeping_app/features/help/help_view.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
+  final refreshNotifier = ref.watch(routerRefreshProvider);
+
   return GoRouter(
     initialLocation: '/',
+    refreshListenable: refreshNotifier,
+    redirect: (context, state) {
+      final prefsReady = ref.read(preferencesReadyProvider);
+      if (!prefsReady) return null;
+
+      final prefs = ref.read(preferencesStateProvider);
+      final location = state.matchedLocation;
+
+      const guardedPrefixes = [
+        '/dashboard',
+        '/transactions',
+        '/friends',
+        '/settings',
+      ];
+      final isGuardedRoute = guardedPrefixes.any(
+        (prefix) => location == prefix || location.startsWith('$prefix/'),
+      );
+
+      // Keep /friends/new accessible from onboarding CTA before navigation settles.
+      final isOnboardingAllowed = location == '/friends/new';
+
+      if (!prefs.hasCompletedOnboarding &&
+          isGuardedRoute &&
+          !isOnboardingAllowed) {
+        return '/onboarding';
+      }
+
+      return null;
+    },
     routes: [
       GoRoute(path: '/', builder: (context, state) => const SplashView()),
+      GoRoute(path: '/splash', builder: (context, state) => const SplashView()),
       GoRoute(
         path: '/onboarding',
         builder: (context, state) => const OnboardingView(),
@@ -118,7 +151,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       GoRoute(
+        path: '/transactions/:id',
+        builder: (context, state) {
+          final id = state.pathParameters['id']!;
+          return TransactionDetailView(transactionId: id);
+        },
+      ),
+      GoRoute(
         path: '/friends/new',
+        builder: (context, state) => const AddFriendView(),
+      ),
+      GoRoute(
+        path: '/friends/edit/:id',
+        // TODO(Phase 4): pass friendId: state.pathParameters['id'] once AddFriendView supports editing.
         builder: (context, state) => const AddFriendView(),
       ),
       GoRoute(

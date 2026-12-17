@@ -1,9 +1,20 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:bookkeeping_app/core/errors/failures.dart';
+import 'package:bookkeeping_app/data/models/friend_model.dart';
+import 'package:bookkeeping_app/data/models/transaction_model.dart';
+import 'package:bookkeeping_app/data/repositories/local_preferences_repository.dart';
 import 'package:bookkeeping_app/data/repositories/persistent_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/persistent_transactions_repository.dart';
+import 'package:bookkeeping_app/domain/entities/filter_criteria.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
+import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
+
+class MockSharedPreferences extends Mock implements SharedPreferences {}
 
 void main() {
   setUp(() {
@@ -36,10 +47,138 @@ void main() {
       expect(friends.first.phone, equals('+1 555-9000'));
     });
 
-    test('PersistentTransactionsRepository persists, updates, and reloads data across restarts', () async {
+    test('PersistentFriendsRepository enforces normalized duplicate checks and supports clearAll', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo = PersistentFriendsRepository(prefs);
+
+      final sarah = Friend(
+        id: 'f1',
+        name: 'Sarah Connor',
+        email: 'sarah@sky.net',
+        phone: '+1 555-9000',
+        createdAt: DateTime(2026, 3, 1),
+      );
+      final john = Friend(
+        id: 'f2',
+        name: 'John Connor',
+        email: 'john@sky.net',
+        phone: '+1 555-9001',
+        createdAt: DateTime(2026, 3, 2),
+      );
+      await repo.addFriend(sarah);
+      await repo.addFriend(john);
+
+      // Duplicate name, email, phone on add
+      await expectLater(
+        () => repo.addFriend(
+          Friend(
+            id: 'f3',
+            name: ' sarah connor ',
+            createdAt: DateTime(2026, 3, 3),
+          ),
+        ),
+        throwsA(isA<DuplicateFailure>()),
+      );
+      await expectLater(
+        () => repo.addFriend(
+          Friend(
+            id: 'f3',
+            name: 'Kyle Reese',
+            email: 'SARAH@SKY.NET',
+            createdAt: DateTime(2026, 3, 3),
+          ),
+        ),
+        throwsA(isA<DuplicateFailure>()),
+      );
+      await expectLater(
+        () => repo.addFriend(
+          Friend(
+            id: 'f3',
+            name: 'Kyle Reese',
+            phone: '15559000',
+            createdAt: DateTime(2026, 3, 3),
+          ),
+        ),
+        throwsA(isA<DuplicateFailure>()),
+      );
+
+      // Update self succeeds, update to another friend's phone fails
+      await repo.updateFriend(sarah.copyWith(name: 'Sarah J. Connor'));
+      expect((await repo.getFriendById('f1'))?.name, equals('Sarah J. Connor'));
+      await expectLater(
+        () => repo.updateFriend(sarah.copyWith(phone: '1-555-9001')),
+        throwsA(isA<DuplicateFailure>()),
+      );
+
+      // clearAll persists across restart
+      await repo.clearAll();
+      expect(await repo.getFriends(), isEmpty);
+      final reloaded = PersistentFriendsRepository(prefs);
+      expect(await reloaded.getFriends(), isEmpty);
+    });
+
+    test('PersistentFriendsRepository recovers valid items when one stored JSON item is corrupt', () async {
+      final validFriend = Friend(
+        id: 'f_ok',
+        name: 'Valid Friend',
+        createdAt: DateTime(2026, 3, 1),
+      );
+      SharedPreferences.setMockInitialValues({
+        'bookkeeping_friends_store_v1': jsonEncode([
+          FriendModel.toJson(validFriend),
+          {'id': 'corrupt', 'name': null, 'createdAt': 'not-a-date'},
+          'not-even-a-map',
+        ]),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final repo = PersistentFriendsRepository(prefs);
+
+      final friends = await repo.getFriends();
+      expect(friends.length, equals(1));
+      expect(friends.first.id, equals('f_ok'));
+      expect(friends.first.name, equals('Valid Friend'));
+    });
+
+    test('PersistentFriendsRepository rolls back cache if SharedPreferences write fails', () async {
+      final mockPrefs = MockSharedPreferences();
+      final initialFriend = Friend(
+        id: 'f1',
+        name: 'Alice',
+        createdAt: DateTime(2026, 1, 1),
+      );
+      when(() => mockPrefs.getString('bookkeeping_friends_store_v1'))
+          .thenReturn(jsonEncode([FriendModel.toJson(initialFriend)]));
+      when(() => mockPrefs.setString('bookkeeping_friends_store_v1', any()))
+          .thenAnswer((_) async => false);
+
+      final repo = PersistentFriendsRepository(mockPrefs);
+      expect((await repo.getFriends()).length, equals(1));
+
+      await expectLater(
+        () => repo.addFriend(
+          Friend(id: 'f2', name: 'Bob', createdAt: DateTime(2026, 1, 2)),
+        ),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await repo.getFriends()).map((f) => f.id), equals(['f1']));
+
+      await expectLater(
+        () => repo.updateFriend(initialFriend.copyWith(name: 'Alice Updated')),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await repo.getFriendById('f1'))?.name, equals('Alice'));
+
+      await expectLater(
+        () => repo.deleteFriend('f1'),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await repo.getFriends()).map((f) => f.id), equals(['f1']));
+    });
+
+    test('PersistentTransactionsRepository persists, updates, unsettles, and reloads data across restarts', () async {
       final prefs = await SharedPreferences.getInstance();
 
-      // Session 1: Add transactions and settle one
+      // Session 1: Add transactions, settle and unsettle, delete by friend
       final repo1 = PersistentTransactionsRepository(prefs);
       final tx1 = Transaction(
         id: 'tx_p1',
@@ -48,6 +187,7 @@ void main() {
         amountMinor: 3250,
         direction: TransactionDirection.owedToUser,
         date: DateTime(2026, 3, 2),
+        notes: 'Sushi place',
         createdAt: DateTime(2026, 3, 2),
       );
       final tx2 = Transaction(
@@ -59,24 +199,178 @@ void main() {
         date: DateTime(2026, 3, 3),
         createdAt: DateTime(2026, 3, 3),
       );
+      final tx3 = Transaction(
+        id: 'tx_p3',
+        friendId: 'f_other',
+        description: 'Concert',
+        amountMinor: 5000,
+        direction: TransactionDirection.owes,
+        date: DateTime(2026, 3, 4),
+        createdAt: DateTime(2026, 3, 4),
+      );
 
       await repo1.addTransaction(tx1);
       await repo1.addTransaction(tx2);
+      await repo1.addTransaction(tx3);
       await repo1.settleTransaction('tx_p2');
+      await repo1.settleTransaction('tx_p1');
+      await repo1.unsettleTransaction('tx_p1');
 
       // Session 2: Fresh instance (simulating app restart)
       final repo2 = PersistentTransactionsRepository(prefs);
-      final list = await repo2.getTransactions();
+      final list = await repo2.getTransactions(
+        const FilterCriteria(
+          searchQuery: 'sarah',
+          sortOption: TransactionSortOption.highestAmount,
+        ),
+        const {'f_persist_1': 'Sarah Connor', 'f_other': 'Kyle Reese'},
+      );
+      expect(list.map((t) => t.id), equals(['tx_p1', 'tx_p2']));
 
-      expect(list.length, equals(2));
       final loadedTx1 = await repo2.getTransactionById('tx_p1');
       final loadedTx2 = await repo2.getTransactionById('tx_p2');
 
       expect(loadedTx1?.amountMinor, equals(3250));
       expect(loadedTx1?.isSettled, isFalse);
+      expect(loadedTx1?.updatedAt, isNotNull);
 
       expect(loadedTx2?.amountMinor, equals(1200));
       expect(loadedTx2?.isSettled, isTrue);
+      expect(loadedTx2?.updatedAt, isNotNull);
+
+      await repo2.deleteTransactionsByFriend('f_persist_1');
+      final repo3 = PersistentTransactionsRepository(prefs);
+      expect(
+        (await repo3.getTransactions()).map((t) => t.id),
+        equals(['tx_p3']),
+      );
+
+      await repo3.clearAll();
+      final repo4 = PersistentTransactionsRepository(prefs);
+      expect(await repo4.getTransactions(), isEmpty);
+    });
+
+    test('PersistentTransactionsRepository recovers valid items and clamps enum indexes on corrupt store', () async {
+      final validTx = Transaction(
+        id: 'tx_valid',
+        friendId: 'f1',
+        description: 'Valid Tx',
+        amountMinor: 1000,
+        direction: TransactionDirection.owes,
+        date: DateTime(2026, 3, 1),
+        createdAt: DateTime(2026, 3, 1),
+      );
+      final clampedEnumJson =
+          TransactionModel.toJson(validTx.copyWith(id: 'tx_clamped'))
+            ..['direction'] = 42
+            ..['status'] = -10;
+
+      SharedPreferences.setMockInitialValues({
+        'bookkeeping_transactions_store_v1': jsonEncode([
+          TransactionModel.toJson(validTx),
+          {'id': 'bad', 'amountMinor': 'not-an-int'},
+          12345,
+          clampedEnumJson,
+        ]),
+      });
+
+      final prefs = await SharedPreferences.getInstance();
+      final repo = PersistentTransactionsRepository(prefs);
+      final loaded = await repo.getTransactions();
+
+      expect(loaded.length, equals(2));
+      final clamped = await repo.getTransactionById('tx_clamped');
+      expect(clamped?.direction, equals(TransactionDirection.owedToUser));
+      expect(clamped?.status, equals(SettlementStatus.pending));
+    });
+
+    test('PersistentTransactionsRepository rolls back cache if SharedPreferences write fails', () async {
+      final mockPrefs = MockSharedPreferences();
+      final initialTx = Transaction(
+        id: 'tx1',
+        friendId: 'f1',
+        description: 'Coffee',
+        amountMinor: 500,
+        direction: TransactionDirection.owes,
+        date: DateTime(2026, 1, 1),
+        createdAt: DateTime(2026, 1, 1),
+      );
+      when(() => mockPrefs.getString('bookkeeping_transactions_store_v1'))
+          .thenReturn(jsonEncode([TransactionModel.toJson(initialTx)]));
+      when(
+        () => mockPrefs.setString('bookkeeping_transactions_store_v1', any()),
+      ).thenThrow(Exception('Write error'));
+
+      final repo = PersistentTransactionsRepository(mockPrefs);
+      expect((await repo.getTransactions()).length, equals(1));
+
+      await expectLater(
+        () => repo.addTransaction(initialTx.copyWith(id: 'tx2')),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await repo.getTransactions()).map((t) => t.id), equals(['tx1']));
+
+      await expectLater(
+        () => repo.settleTransaction('tx1'),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await repo.getTransactionById('tx1'))?.isSettled, isFalse);
+
+      await expectLater(
+        () => repo.deleteTransactionsByFriend('f1'),
+        throwsA(isA<StorageFailure>()),
+      );
+      expect((await repo.getTransactions()).length, equals(1));
+    });
+
+    test('LocalPreferencesRepository persists all UserPreferences fields and schema version across restarts', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo1 = LocalPreferencesRepository(prefs);
+
+      const updated = UserPreferences(
+        hasCompletedOnboarding: true,
+        themePreference: AppThemePreference.dark,
+        currencyCode: 'EUR',
+        currencySymbol: '€',
+        userName: 'Elena',
+        dateFormatPreference: AppDateFormatPreference.iso,
+        localeCode: 'en',
+        localStoragePermissionAcknowledged: true,
+      );
+      await repo1.savePreferences(updated);
+
+      // Simulate restart with new LocalPreferencesRepository
+      final repo2 = LocalPreferencesRepository(prefs);
+      final reloaded = await repo2.getPreferences();
+      expect(reloaded, equals(updated));
+      expect(
+        prefs.getInt(LocalPreferencesRepository.keySchemaVersion),
+        equals(1),
+      );
+
+      // Individual field setters
+      await repo2.setDateFormat(AppDateFormatPreference.ddmmyyyy);
+      await repo2.setUserName('Marcus');
+      await repo2.setLocaleCode('en_GB');
+      await repo2.setStoragePermissionAcknowledged(false);
+
+      final repo3 = LocalPreferencesRepository(prefs);
+      final reloadedAgain = await repo3.getPreferences();
+      expect(
+        reloadedAgain.dateFormatPreference,
+        equals(AppDateFormatPreference.ddmmyyyy),
+      );
+      expect(reloadedAgain.userName, equals('Marcus'));
+      expect(reloadedAgain.localeCode, equals('en_GB'));
+      expect(reloadedAgain.localStoragePermissionAcknowledged, isFalse);
+
+      // clearAllData resets to defaults while keeping schema version
+      await repo3.clearAllData();
+      expect(await repo3.getPreferences(), equals(const UserPreferences()));
+      expect(
+        prefs.getInt(LocalPreferencesRepository.keySchemaVersion),
+        equals(1),
+      );
     });
   });
 }

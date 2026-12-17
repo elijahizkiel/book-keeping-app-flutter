@@ -4,6 +4,8 @@ enum DateRangeFilter { allTime, thisMonth, last30Days, custom }
 
 enum DirectionFilter { all, owedToUser, owes, settled }
 
+enum TransactionSortOption { newest, oldest, highestAmount, lowestAmount }
+
 class FilterCriteria {
   final String searchQuery;
   final DirectionFilter directionFilter;
@@ -12,6 +14,7 @@ class FilterCriteria {
   final DateTime? customEndDate;
   final String? friendId;
   final String? category;
+  final TransactionSortOption sortOption;
 
   const FilterCriteria({
     this.searchQuery = '',
@@ -21,6 +24,7 @@ class FilterCriteria {
     this.customEndDate,
     this.friendId,
     this.category,
+    this.sortOption = TransactionSortOption.newest,
   });
 
   bool matches(Transaction tx, {Map<String, String>? friendNames}) {
@@ -65,17 +69,48 @@ class FilterCriteria {
         }
         break;
       case DateRangeFilter.last30Days:
-        final thirtyDaysAgo = now.subtract(const Duration(days: 30));
-        if (tx.date.isBefore(thirtyDaysAgo) || tx.date.isAfter(now)) {
+        final thirtyDaysAgo = DateTime(
+          now.year,
+          now.month,
+          now.day,
+        ).subtract(const Duration(days: 30));
+        final endOfToday = DateTime(
+          now.year,
+          now.month,
+          now.day,
+          23,
+          59,
+          59,
+          999,
+        );
+        if (tx.date.isBefore(thirtyDaysAgo) || tx.date.isAfter(endOfToday)) {
           return false;
         }
         break;
       case DateRangeFilter.custom:
-        if (customStartDate != null && tx.date.isBefore(customStartDate!)) {
-          return false;
+        if (customStartDate != null) {
+          final startBound = DateTime(
+            customStartDate!.year,
+            customStartDate!.month,
+            customStartDate!.day,
+          );
+          if (tx.date.isBefore(startBound)) {
+            return false;
+          }
         }
-        if (customEndDate != null && tx.date.isAfter(customEndDate!)) {
-          return false;
+        if (customEndDate != null) {
+          final endBound = DateTime(
+            customEndDate!.year,
+            customEndDate!.month,
+            customEndDate!.day,
+            23,
+            59,
+            59,
+            999,
+          );
+          if (tx.date.isAfter(endBound)) {
+            return false;
+          }
         }
         break;
     }
@@ -85,15 +120,37 @@ class FilterCriteria {
       final q = searchQuery.trim().toLowerCase();
       final matchDesc = tx.description.toLowerCase().contains(q);
       final matchCat = tx.category.toLowerCase().contains(q);
+      final matchNotes = tx.notes?.toLowerCase().contains(q) == true;
       final matchFriend =
           friendNames != null &&
           friendNames[tx.friendId]?.toLowerCase().contains(q) == true;
-      if (!matchDesc && !matchCat && !matchFriend) {
+      if (!matchDesc && !matchCat && !matchNotes && !matchFriend) {
         return false;
       }
     }
 
     return true;
+  }
+
+  List<Transaction> applySort(Iterable<Transaction> items) {
+    final sorted = List<Transaction>.from(items);
+    sorted.sort((a, b) {
+      switch (sortOption) {
+        case TransactionSortOption.newest:
+          final cmp = b.date.compareTo(a.date);
+          return cmp != 0 ? cmp : b.createdAt.compareTo(a.createdAt);
+        case TransactionSortOption.oldest:
+          final cmp = a.date.compareTo(b.date);
+          return cmp != 0 ? cmp : a.createdAt.compareTo(b.createdAt);
+        case TransactionSortOption.highestAmount:
+          final cmp = b.amountMinor.compareTo(a.amountMinor);
+          return cmp != 0 ? cmp : b.date.compareTo(a.date);
+        case TransactionSortOption.lowestAmount:
+          final cmp = a.amountMinor.compareTo(b.amountMinor);
+          return cmp != 0 ? cmp : b.date.compareTo(a.date);
+      }
+    });
+    return sorted;
   }
 
   FilterCriteria copyWith({
@@ -104,15 +161,49 @@ class FilterCriteria {
     DateTime? customEndDate,
     String? friendId,
     String? category,
+    TransactionSortOption? sortOption,
+    bool clearFriendId = false,
+    bool clearCategory = false,
+    bool clearCustomDates = false,
   }) {
     return FilterCriteria(
       searchQuery: searchQuery ?? this.searchQuery,
       directionFilter: directionFilter ?? this.directionFilter,
       dateRangeFilter: dateRangeFilter ?? this.dateRangeFilter,
-      customStartDate: customStartDate ?? this.customStartDate,
-      customEndDate: customEndDate ?? this.customEndDate,
-      friendId: friendId ?? this.friendId,
-      category: category ?? this.category,
+      customStartDate: clearCustomDates
+          ? null
+          : (customStartDate ?? this.customStartDate),
+      customEndDate: clearCustomDates
+          ? null
+          : (customEndDate ?? this.customEndDate),
+      friendId: clearFriendId ? null : (friendId ?? this.friendId),
+      category: clearCategory ? null : (category ?? this.category),
+      sortOption: sortOption ?? this.sortOption,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FilterCriteria &&
+          runtimeType == other.runtimeType &&
+          searchQuery == other.searchQuery &&
+          directionFilter == other.directionFilter &&
+          dateRangeFilter == other.dateRangeFilter &&
+          customStartDate == other.customStartDate &&
+          customEndDate == other.customEndDate &&
+          friendId == other.friendId &&
+          category == other.category &&
+          sortOption == other.sortOption;
+
+  @override
+  int get hashCode =>
+      searchQuery.hashCode ^
+      directionFilter.hashCode ^
+      dateRangeFilter.hashCode ^
+      customStartDate.hashCode ^
+      customEndDate.hashCode ^
+      friendId.hashCode ^
+      category.hashCode ^
+      sortOption.hashCode;
 }

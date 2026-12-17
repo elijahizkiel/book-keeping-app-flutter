@@ -6,5 +6,6 @@ abstract class FriendsRepository {
   Future<Friend> addFriend(Friend friend);
   Future<Friend> updateFriend(Friend friend);
   Future<void> deleteFriend(String id);
+  Future<void> clearAll();
   Stream<List<Friend>> watchFriends();
 }

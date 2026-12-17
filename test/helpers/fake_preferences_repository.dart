@@ -40,6 +40,32 @@ class FakePreferencesRepository implements PreferencesRepository {
   }
 
   @override
+  Future<void> setUserName(String name) async {
+    _preferences = _preferences.copyWith(userName: name);
+    _controller.add(_preferences);
+  }
+
+  @override
+  Future<void> setDateFormat(AppDateFormatPreference format) async {
+    _preferences = _preferences.copyWith(dateFormatPreference: format);
+    _controller.add(_preferences);
+  }
+
+  @override
+  Future<void> setLocaleCode(String code) async {
+    _preferences = _preferences.copyWith(localeCode: code);
+    _controller.add(_preferences);
+  }
+
+  @override
+  Future<void> setStoragePermissionAcknowledged(bool acknowledged) async {
+    _preferences = _preferences.copyWith(
+      localStoragePermissionAcknowledged: acknowledged,
+    );
+    _controller.add(_preferences);
+  }
+
+  @override
   Future<void> clearAllData() async {
     _preferences = const UserPreferences();
     _controller.add(_preferences);

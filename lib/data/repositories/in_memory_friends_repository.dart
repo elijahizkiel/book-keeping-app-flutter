@@ -18,6 +18,25 @@ class InMemoryFriendsRepository implements FriendsRepository {
     _controller.add(List.unmodifiable(_friends));
   }
 
+  void _assertNoDuplicate(Friend candidate, {String? excludeId}) {
+    for (final existing in _friends) {
+      if (excludeId != null && existing.id == excludeId) continue;
+      if (existing.normalizedName == candidate.normalizedName) {
+        throw const DuplicateFailure('A friend with this name already exists');
+      }
+      if (candidate.normalizedEmail != null &&
+          existing.normalizedEmail == candidate.normalizedEmail) {
+        throw const DuplicateFailure('A friend with this email already exists');
+      }
+      if (candidate.normalizedPhone != null &&
+          existing.normalizedPhone == candidate.normalizedPhone) {
+        throw const DuplicateFailure(
+          'A friend with this phone number already exists',
+        );
+      }
+    }
+  }
+
   @override
   Future<List<Friend>> getFriends() async {
     return List.unmodifiable(_friends);
@@ -34,12 +53,7 @@ class InMemoryFriendsRepository implements FriendsRepository {
 
   @override
   Future<Friend> addFriend(Friend friend) async {
-    final exists = _friends.any(
-      (f) => f.name.trim().toLowerCase() == friend.name.trim().toLowerCase(),
-    );
-    if (exists) {
-      throw const DuplicateFailure('A friend with this name already exists');
-    }
+    _assertNoDuplicate(friend);
     _friends.add(friend);
     _notify();
     return friend;
@@ -51,6 +65,7 @@ class InMemoryFriendsRepository implements FriendsRepository {
     if (index == -1) {
       throw const NotFoundFailure('Friend not found');
     }
+    _assertNoDuplicate(friend, excludeId: friend.id);
     _friends[index] = friend;
     _notify();
     return friend;
@@ -59,6 +74,12 @@ class InMemoryFriendsRepository implements FriendsRepository {
   @override
   Future<void> deleteFriend(String id) async {
     _friends.removeWhere((f) => f.id == id);
+    _notify();
+  }
+
+  @override
+  Future<void> clearAll() async {
+    _friends.clear();
     _notify();
   }
 

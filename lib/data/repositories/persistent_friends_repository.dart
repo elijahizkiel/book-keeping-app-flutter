@@ -21,10 +21,20 @@ class PersistentFriendsRepository implements FriendsRepository {
     final raw = _prefs.getString(_keyFriends);
     if (raw != null && raw.isNotEmpty) {
       try {
-        final List<dynamic> decoded = jsonDecode(raw);
-        _cache.clear();
-        for (final item in decoded) {
-          _cache.add(FriendModel.fromJson(item as Map<String, dynamic>));
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _cache.clear();
+          for (final item in decoded) {
+            if (item is Map) {
+              try {
+                _cache.add(
+                  FriendModel.fromJson(Map<String, dynamic>.from(item)),
+                );
+              } catch (_) {
+                // Skip corrupt entry without discarding valid friends
+              }
+            }
+          }
         }
       } catch (_) {
         _cache.clear();
@@ -33,14 +43,46 @@ class PersistentFriendsRepository implements FriendsRepository {
     _notify();
   }
 
-  Future<void> _persist() async {
-    final list = _cache.map((f) => FriendModel.toJson(f)).toList();
-    await _prefs.setString(_keyFriends, jsonEncode(list));
-    _notify();
+  Future<void> _persistWithRollback(List<Friend> snapshot) async {
+    try {
+      final list = _cache.map((f) => FriendModel.toJson(f)).toList();
+      final ok = await _prefs.setString(_keyFriends, jsonEncode(list));
+      if (!ok) {
+        throw const StorageFailure(
+          'Failed to persist friends to local storage',
+        );
+      }
+      _notify();
+    } catch (e) {
+      _cache
+        ..clear()
+        ..addAll(snapshot);
+      if (e is Failure) rethrow;
+      throw StorageFailure('Failed to persist friends: $e');
+    }
   }
 
   void _notify() {
     _controller.add(List.unmodifiable(_cache));
+  }
+
+  void _assertNoDuplicate(Friend candidate, {String? excludeId}) {
+    for (final existing in _cache) {
+      if (excludeId != null && existing.id == excludeId) continue;
+      if (existing.normalizedName == candidate.normalizedName) {
+        throw const DuplicateFailure('A friend with this name already exists');
+      }
+      if (candidate.normalizedEmail != null &&
+          existing.normalizedEmail == candidate.normalizedEmail) {
+        throw const DuplicateFailure('A friend with this email already exists');
+      }
+      if (candidate.normalizedPhone != null &&
+          existing.normalizedPhone == candidate.normalizedPhone) {
+        throw const DuplicateFailure(
+          'A friend with this phone number already exists',
+        );
+      }
+    }
   }
 
   @override
@@ -59,14 +101,10 @@ class PersistentFriendsRepository implements FriendsRepository {
 
   @override
   Future<Friend> addFriend(Friend friend) async {
-    final exists = _cache.any(
-      (f) => f.name.trim().toLowerCase() == friend.name.trim().toLowerCase(),
-    );
-    if (exists) {
-      throw const DuplicateFailure('A friend with this name already exists');
-    }
+    _assertNoDuplicate(friend);
+    final snapshot = List<Friend>.from(_cache);
     _cache.add(friend);
-    await _persist();
+    await _persistWithRollback(snapshot);
     return friend;
   }
 
@@ -76,15 +114,18 @@ class PersistentFriendsRepository implements FriendsRepository {
     if (index == -1) {
       throw const NotFoundFailure('Friend not found');
     }
+    _assertNoDuplicate(friend, excludeId: friend.id);
+    final snapshot = List<Friend>.from(_cache);
     _cache[index] = friend;
-    await _persist();
+    await _persistWithRollback(snapshot);
     return friend;
   }
 
   @override
   Future<void> deleteFriend(String id) async {
+    final snapshot = List<Friend>.from(_cache);
     _cache.removeWhere((f) => f.id == id);
-    await _persist();
+    await _persistWithRollback(snapshot);
   }
 
   @override
@@ -92,9 +133,15 @@ class PersistentFriendsRepository implements FriendsRepository {
     return _controller.stream;
   }
 
+  @override
   Future<void> clearAll() async {
-    _cache.clear();
-    await _prefs.remove(_keyFriends);
-    _notify();
+    try {
+      await _prefs.remove(_keyFriends);
+      _cache.clear();
+      _notify();
+    } catch (e) {
+      if (e is Failure) rethrow;
+      throw StorageFailure('Failed to clear friends: $e');
+    }
   }
 }

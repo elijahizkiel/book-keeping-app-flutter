@@ -22,10 +22,20 @@ class PersistentTransactionsRepository implements TransactionsRepository {
     final raw = _prefs.getString(_keyTransactions);
     if (raw != null && raw.isNotEmpty) {
       try {
-        final List<dynamic> decoded = jsonDecode(raw);
-        _cache.clear();
-        for (final item in decoded) {
-          _cache.add(TransactionModel.fromJson(item as Map<String, dynamic>));
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _cache.clear();
+          for (final item in decoded) {
+            if (item is Map) {
+              try {
+                _cache.add(
+                  TransactionModel.fromJson(Map<String, dynamic>.from(item)),
+                );
+              } catch (_) {
+                // Skip malformed entry without discarding valid transactions
+              }
+            }
+          }
         }
       } catch (_) {
         _cache.clear();
@@ -34,10 +44,23 @@ class PersistentTransactionsRepository implements TransactionsRepository {
     _notify();
   }
 
-  Future<void> _persist() async {
-    final list = _cache.map((t) => TransactionModel.toJson(t)).toList();
-    await _prefs.setString(_keyTransactions, jsonEncode(list));
-    _notify();
+  Future<void> _persistWithRollback(List<Transaction> snapshot) async {
+    try {
+      final list = _cache.map((t) => TransactionModel.toJson(t)).toList();
+      final ok = await _prefs.setString(_keyTransactions, jsonEncode(list));
+      if (!ok) {
+        throw const StorageFailure(
+          'Failed to persist transactions to local storage',
+        );
+      }
+      _notify();
+    } catch (e) {
+      _cache
+        ..clear()
+        ..addAll(snapshot);
+      if (e is Failure) rethrow;
+      throw StorageFailure('Failed to persist transactions: $e');
+    }
   }
 
   void _notify() {
@@ -45,13 +68,15 @@ class PersistentTransactionsRepository implements TransactionsRepository {
   }
 
   @override
-  Future<List<Transaction>> getTransactions([FilterCriteria? filter]) async {
-    final list = List<Transaction>.from(_cache);
-    list.sort((a, b) => b.date.compareTo(a.date));
-    if (filter == null) {
-      return List.unmodifiable(list);
-    }
-    return List.unmodifiable(list.where((tx) => filter.matches(tx)));
+  Future<List<Transaction>> getTransactions([
+    FilterCriteria? filter,
+    Map<String, String>? friendNames,
+  ]) async {
+    final criteria = filter ?? const FilterCriteria();
+    final filtered = filter == null
+        ? _cache
+        : _cache.where((tx) => criteria.matches(tx, friendNames: friendNames));
+    return List.unmodifiable(criteria.applySort(filtered));
   }
 
   @override
@@ -72,8 +97,9 @@ class PersistentTransactionsRepository implements TransactionsRepository {
 
   @override
   Future<Transaction> addTransaction(Transaction transaction) async {
+    final snapshot = List<Transaction>.from(_cache);
     _cache.add(transaction);
-    await _persist();
+    await _persistWithRollback(snapshot);
     return transaction;
   }
 
@@ -83,15 +109,17 @@ class PersistentTransactionsRepository implements TransactionsRepository {
     if (index == -1) {
       throw const NotFoundFailure('Transaction not found');
     }
+    final snapshot = List<Transaction>.from(_cache);
     _cache[index] = transaction;
-    await _persist();
+    await _persistWithRollback(snapshot);
     return transaction;
   }
 
   @override
   Future<void> deleteTransaction(String id) async {
+    final snapshot = List<Transaction>.from(_cache);
     _cache.removeWhere((t) => t.id == id);
-    await _persist();
+    await _persistWithRollback(snapshot);
   }
 
   @override
@@ -100,33 +128,73 @@ class PersistentTransactionsRepository implements TransactionsRepository {
     if (index == -1) {
       throw const NotFoundFailure('Transaction not found');
     }
-    _cache[index] = _cache[index].copyWith(status: SettlementStatus.settled);
-    await _persist();
+    final snapshot = List<Transaction>.from(_cache);
+    _cache[index] = _cache[index].copyWith(
+      status: SettlementStatus.settled,
+      updatedAt: DateTime.now(),
+    );
+    await _persistWithRollback(snapshot);
+  }
+
+  @override
+  Future<void> unsettleTransaction(String id) async {
+    final index = _cache.indexWhere((t) => t.id == id);
+    if (index == -1) {
+      throw const NotFoundFailure('Transaction not found');
+    }
+    final snapshot = List<Transaction>.from(_cache);
+    _cache[index] = _cache[index].copyWith(
+      status: SettlementStatus.pending,
+      updatedAt: DateTime.now(),
+    );
+    await _persistWithRollback(snapshot);
   }
 
   @override
   Future<void> settleAllForFriend(String friendId) async {
+    final snapshot = List<Transaction>.from(_cache);
+    final now = DateTime.now();
     for (int i = 0; i < _cache.length; i++) {
-      if (_cache[i].friendId == friendId) {
-        _cache[i] = _cache[i].copyWith(status: SettlementStatus.settled);
+      if (_cache[i].friendId == friendId && !_cache[i].isSettled) {
+        _cache[i] = _cache[i].copyWith(
+          status: SettlementStatus.settled,
+          updatedAt: now,
+        );
       }
     }
-    await _persist();
+    await _persistWithRollback(snapshot);
   }
 
   @override
-  Stream<List<Transaction>> watchTransactions([FilterCriteria? filter]) {
+  Future<void> deleteTransactionsByFriend(String friendId) async {
+    final snapshot = List<Transaction>.from(_cache);
+    _cache.removeWhere((t) => t.friendId == friendId);
+    await _persistWithRollback(snapshot);
+  }
+
+  @override
+  Stream<List<Transaction>> watchTransactions([
+    FilterCriteria? filter,
+    Map<String, String>? friendNames,
+  ]) {
+    final criteria = filter ?? const FilterCriteria();
     return _controller.stream.map((list) {
-      final sorted = List<Transaction>.from(list)
-        ..sort((a, b) => b.date.compareTo(a.date));
-      if (filter == null) return sorted;
-      return sorted.where((tx) => filter.matches(tx)).toList();
+      final filtered = filter == null
+          ? list
+          : list.where((tx) => criteria.matches(tx, friendNames: friendNames));
+      return criteria.applySort(filtered);
     });
   }
 
+  @override
   Future<void> clearAll() async {
-    _cache.clear();
-    await _prefs.remove(_keyTransactions);
-    _notify();
+    try {
+      await _prefs.remove(_keyTransactions);
+      _cache.clear();
+      _notify();
+    } catch (e) {
+      if (e is Failure) rethrow;
+      throw StorageFailure('Failed to clear transactions: $e');
+    }
   }
 }

@@ -44,15 +44,84 @@ void main() {
       expect(list.length, equals(4));
     });
 
-    test('rejects duplicate friend names with DuplicateFailure', () async {
-      final duplicate = Friend(
+    test('rejects duplicate friend names, emails, and phones with DuplicateFailure', () async {
+      final duplicateName = Friend(
         id: 'f4',
-        name: 'Alice Johnson', // Case-insensitive duplicate
+        name: '  ALICE johnson  ',
         createdAt: DateTime.now(),
       );
-      expect(
-        () => repository.addFriend(duplicate),
+      await expectLater(
+        () => repository.addFriend(duplicateName),
         throwsA(isA<DuplicateFailure>()),
+      );
+
+      final duplicateEmail = Friend(
+        id: 'f5',
+        name: 'Someone Else',
+        email: '  ALICE@EXAMPLE.COM ',
+        createdAt: DateTime.now(),
+      );
+      await expectLater(
+        () => repository.addFriend(duplicateEmail),
+        throwsA(isA<DuplicateFailure>()),
+      );
+
+      final duplicatePhone = Friend(
+        id: 'f6',
+        name: 'Phone Twin',
+        phone: '(555) 0101',
+        createdAt: DateTime.now(),
+      );
+      await expectLater(
+        () => repository.addFriend(duplicatePhone),
+        throwsA(isA<DuplicateFailure>()),
+      );
+
+      // Multiple friends with empty/null email & phone are allowed.
+      final blankContacts = Friend(
+        id: 'f7',
+        name: 'Dana White',
+        email: '   ',
+        phone: '',
+        createdAt: DateTime.now(),
+      );
+      await repository.addFriend(blankContacts);
+      expect((await repository.getFriends()).length, equals(4));
+    });
+
+    test('updates friend allowing self-contact while rejecting other friend duplicates', () async {
+      // Updating self without changing email/phone/name succeeds.
+      final selfUpdate = SampleData.friendAlice.copyWith(
+        name: 'Alice Johnson',
+        email: 'alice@example.com',
+        phone: '555-0101',
+      );
+      await repository.updateFriend(selfUpdate);
+      expect(
+        (await repository.getFriendById('f1'))?.name,
+        equals('Alice Johnson'),
+      );
+
+      // Updating self to match Bob's name or email fails.
+      await expectLater(
+        () => repository.updateFriend(
+          SampleData.friendAlice.copyWith(name: '  bob smith '),
+        ),
+        throwsA(isA<DuplicateFailure>()),
+      );
+      await expectLater(
+        () => repository.updateFriend(
+          SampleData.friendAlice.copyWith(email: 'BOB@EXAMPLE.COM'),
+        ),
+        throwsA(isA<DuplicateFailure>()),
+      );
+
+      // Updating non-existent friend throws NotFoundFailure.
+      await expectLater(
+        () => repository.updateFriend(
+          Friend(id: 'missing', name: 'Ghost', createdAt: DateTime.now()),
+        ),
+        throwsA(isA<NotFoundFailure>()),
       );
     });
 
@@ -69,6 +138,18 @@ void main() {
       final list = await repository.getFriends();
       expect(list.length, equals(2));
       expect(await repository.getFriendById('f3'), isNull);
+    });
+
+    test('clearAll empties repository and notifies stream listeners', () async {
+      final emitted = <List<Friend>>[];
+      final sub = repository.watchFriends().listen(emitted.add);
+
+      await repository.clearAll();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(await repository.getFriends(), isEmpty);
+      expect(emitted.last, isEmpty);
+      await sub.cancel();
     });
   });
 }

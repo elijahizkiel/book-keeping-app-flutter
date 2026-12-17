@@ -20,13 +20,17 @@ class InMemoryTransactionsRepository implements TransactionsRepository {
   }
 
   @override
-  Future<List<Transaction>> getTransactions([FilterCriteria? filter]) async {
-    final list = List<Transaction>.from(_transactions);
-    list.sort((a, b) => b.date.compareTo(a.date));
-    if (filter == null) {
-      return List.unmodifiable(list);
-    }
-    return List.unmodifiable(list.where((tx) => filter.matches(tx)));
+  Future<List<Transaction>> getTransactions([
+    FilterCriteria? filter,
+    Map<String, String>? friendNames,
+  ]) async {
+    final criteria = filter ?? const FilterCriteria();
+    final filtered = filter == null
+        ? _transactions
+        : _transactions.where(
+            (tx) => criteria.matches(tx, friendNames: friendNames),
+          );
+    return List.unmodifiable(criteria.applySort(filtered));
   }
 
   @override
@@ -77,16 +81,33 @@ class InMemoryTransactionsRepository implements TransactionsRepository {
     }
     _transactions[index] = _transactions[index].copyWith(
       status: SettlementStatus.settled,
+      updatedAt: DateTime.now(),
+    );
+    _notify();
+  }
+
+  @override
+  Future<void> unsettleTransaction(String id) async {
+    final index = _transactions.indexWhere((t) => t.id == id);
+    if (index == -1) {
+      throw const NotFoundFailure('Transaction not found');
+    }
+    _transactions[index] = _transactions[index].copyWith(
+      status: SettlementStatus.pending,
+      updatedAt: DateTime.now(),
     );
     _notify();
   }
 
   @override
   Future<void> settleAllForFriend(String friendId) async {
+    final now = DateTime.now();
     for (int i = 0; i < _transactions.length; i++) {
-      if (_transactions[i].friendId == friendId) {
+      if (_transactions[i].friendId == friendId &&
+          !_transactions[i].isSettled) {
         _transactions[i] = _transactions[i].copyWith(
           status: SettlementStatus.settled,
+          updatedAt: now,
         );
       }
     }
@@ -94,12 +115,28 @@ class InMemoryTransactionsRepository implements TransactionsRepository {
   }
 
   @override
-  Stream<List<Transaction>> watchTransactions([FilterCriteria? filter]) {
+  Future<void> deleteTransactionsByFriend(String friendId) async {
+    _transactions.removeWhere((t) => t.friendId == friendId);
+    _notify();
+  }
+
+  @override
+  Future<void> clearAll() async {
+    _transactions.clear();
+    _notify();
+  }
+
+  @override
+  Stream<List<Transaction>> watchTransactions([
+    FilterCriteria? filter,
+    Map<String, String>? friendNames,
+  ]) {
+    final criteria = filter ?? const FilterCriteria();
     return _controller.stream.map((list) {
-      final sorted = List<Transaction>.from(list)
-        ..sort((a, b) => b.date.compareTo(a.date));
-      if (filter == null) return sorted;
-      return sorted.where((tx) => filter.matches(tx)).toList();
+      final filtered = filter == null
+          ? list
+          : list.where((tx) => criteria.matches(tx, friendNames: friendNames));
+      return criteria.applySort(filtered);
     });
   }
 
