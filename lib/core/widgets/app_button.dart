@@ -9,6 +9,8 @@ class AppButton extends StatelessWidget {
   final bool isLoading;
   final IconData? icon;
   final AppButtonVariant variant;
+  final bool fullWidth;
+  final String? semanticLabel;
 
   const AppButton({
     super.key,
@@ -17,12 +19,15 @@ class AppButton extends StatelessWidget {
     this.isLoading = false,
     this.icon,
     this.variant = AppButtonVariant.primary,
+    this.fullWidth = true,
+    this.semanticLabel,
   });
 
   @override
   Widget build(BuildContext context) {
-    Color bg;
-    Color fg;
+    final isDark = AppColors.isDark(context);
+    final Color bg;
+    final Color fg;
     BorderSide? border;
 
     switch (variant) {
@@ -31,12 +36,13 @@ class AppButton extends StatelessWidget {
         fg = Colors.white;
         break;
       case AppButtonVariant.secondary:
-        bg = Colors.grey.shade200;
-        fg = Colors.black87;
+        bg = AppColors.neutralSurface(context);
+        fg = AppColors.textPrimary(context);
+        border = BorderSide(color: AppColors.cardBorder(context), width: 1);
         break;
       case AppButtonVariant.outline:
         bg = Colors.transparent;
-        fg = AppColors.primary;
+        fg = isDark ? AppColors.primaryLight : AppColors.primaryDark;
         border = const BorderSide(color: AppColors.primary, width: 1.5);
         break;
       case AppButtonVariant.danger:
@@ -45,47 +51,71 @@ class AppButton extends StatelessWidget {
         break;
     }
 
-    return SizedBox(
-      height: 50,
-      width: double.infinity,
+    final isEnabled = !isLoading && onPressed != null;
+
+    final button = ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: 48,
+        minWidth: fullWidth ? double.infinity : 120,
+      ),
       child: ElevatedButton(
         style: ElevatedButton.styleFrom(
           backgroundColor: bg,
           foregroundColor: fg,
+          disabledBackgroundColor: bg.withValues(alpha: 0.45),
+          disabledForegroundColor: fg.withValues(alpha: 0.65),
           elevation: 0,
           side: border,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          minimumSize: Size(fullWidth ? double.infinity : 120, 48),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
         ),
-        onPressed: isLoading ? null : onPressed,
+        onPressed: isEnabled ? onPressed : null,
         child: isLoading
-            ? const SizedBox(
+            ? SizedBox(
                 width: 20,
                 height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
+                child: CircularProgressIndicator(strokeWidth: 2, color: fg),
               )
             : Row(
+                mainAxisSize: fullWidth ? MainAxisSize.max : MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   if (icon != null) ...[
-                    Icon(icon, size: 20, color: fg),
+                    Icon(
+                      icon,
+                      size: 20,
+                      color: isEnabled ? fg : fg.withValues(alpha: 0.65),
+                    ),
                     const SizedBox(width: 8),
                   ],
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
+                  Flexible(
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: isEnabled ? fg : fg.withValues(alpha: 0.65),
+                      ),
                     ),
                   ),
                 ],
               ),
       ),
+    );
+
+    return Semantics(
+      button: true,
+      enabled: isEnabled,
+      label: semanticLabel ?? label,
+      child: fullWidth
+          ? SizedBox(width: double.infinity, child: button)
+          : button,
     );
   }
 }
