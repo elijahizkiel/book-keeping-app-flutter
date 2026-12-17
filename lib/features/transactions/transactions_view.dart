@@ -67,6 +67,17 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
     ]);
   }
 
+  String _txCurrencyCode(Transaction tx, UserPreferences prefs) =>
+      tx.resolveCurrencyCode(prefs.currencyCode);
+
+  String _txCurrencySymbol(Transaction tx, UserPreferences prefs) {
+    final code = _txCurrencyCode(tx, prefs);
+    final fallback = code == prefs.currencyCode
+        ? prefs.currencySymbol
+        : AppStrings.currencyForCode(code).symbol;
+    return tx.resolveCurrencySymbol(fallback);
+  }
+
   Future<void> _selectDateRange(DateRangeFilter range) async {
     final notifier = ref.read(transactionFilterProvider.notifier);
     if (range != DateRangeFilter.custom) {
@@ -220,7 +231,11 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
     };
 
     final currentTxs = transactionsAsync.value ?? const <Transaction>[];
-    final filteredSummary = BalanceSummary.fromTransactions(currentTxs);
+    final filteredMultiSummary = MultiCurrencyBalanceSummary.fromTransactions(
+      currentTxs,
+      defaultCurrencyCode: prefs.currencyCode,
+      defaultCurrencySymbol: prefs.currencySymbol,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -264,11 +279,7 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
         foregroundColor: Colors.white,
         child: const Icon(Icons.add_rounded),
       ),
-      bottomNavigationBar: _TotalsFooterBar(
-        summary: filteredSummary,
-        currencyCode: prefs.currencyCode,
-        currencySymbol: prefs.currencySymbol,
-      ),
+      bottomNavigationBar: _TotalsFooterBar(summary: filteredMultiSummary),
       body: Column(
         children: [
           // Inline Search Bar
@@ -553,6 +564,8 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
         final friendName = friend?.name ?? 'Friend';
         final initials =
             friend?.initials ?? (friendName.isNotEmpty ? friendName[0] : '?');
+        final txCurrencyCode = _txCurrencyCode(tx, prefs);
+        final txCurrencySymbol = _txCurrencySymbol(tx, prefs);
 
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -652,8 +665,8 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                 tx.date,
                 format: prefs.dateFormatPreference,
               ),
-              currencyCode: prefs.currencyCode,
-              currencySymbol: prefs.currencySymbol,
+              currencyCode: txCurrencyCode,
+              currencySymbol: txCurrencySymbol,
               onTap: () => _navigate(context, '/transactions/detail/${tx.id}'),
             ),
           ),
@@ -694,8 +707,8 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                   : AppColors.creditForeground(context));
         final signed = MoneyFormatter.format(
           tx.isDebt ? -tx.amountMinor : tx.amountMinor,
-          currencyCode: prefs.currencyCode,
-          symbol: prefs.currencySymbol,
+          currencyCode: _txCurrencyCode(tx, prefs),
+          symbol: _txCurrencySymbol(tx, prefs),
           showSign: true,
         );
         final statusText = tx.isSettled
@@ -714,13 +727,12 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Icon(
-                    tx.isSettled
-                        ? Icons.check_circle_outline_rounded
-                        : (tx.isDebt
-                              ? Icons.arrow_downward_rounded
-                              : Icons.arrow_upward_rounded),
+                    TransactionCategoryUtils.iconFor(tx.category),
                     size: 16,
-                    color: fgColor,
+                    color: TransactionCategoryUtils.colorFor(
+                      tx.category,
+                      context,
+                    ),
                   ),
                   const SizedBox(width: 4),
                   Expanded(
@@ -874,8 +886,8 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                   : AppColors.creditForeground(context));
         final signed = MoneyFormatter.format(
           tx.isDebt ? -tx.amountMinor : tx.amountMinor,
-          currencyCode: prefs.currencyCode,
-          symbol: prefs.currencySymbol,
+          currencyCode: _txCurrencyCode(tx, prefs),
+          symbol: _txCurrencySymbol(tx, prefs),
           showSign: true,
         );
         final statusText = tx.isSettled
@@ -916,14 +928,29 @@ class _TransactionsViewState extends ConsumerState<TransactionsView> {
                   const SizedBox(width: 6),
                   Expanded(
                     flex: 3,
-                    child: Text(
-                      tx.description,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.textPrimary(context),
-                      ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          TransactionCategoryUtils.iconFor(tx.category),
+                          size: 14,
+                          color: TransactionCategoryUtils.colorFor(
+                            tx.category,
+                            context,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            tx.description,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppColors.textPrimary(context),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(width: 6),
@@ -1148,28 +1175,53 @@ class _ViewModeSwitcher extends StatelessWidget {
 }
 
 class _TotalsFooterBar extends StatelessWidget {
-  final BalanceSummary summary;
-  final String currencyCode;
-  final String currencySymbol;
+  final MultiCurrencyBalanceSummary summary;
 
-  const _TotalsFooterBar({
-    required this.summary,
-    required this.currencyCode,
-    required this.currencySymbol,
-  });
+  const _TotalsFooterBar({required this.summary});
+
+  String _formatTotals({required bool isDebt}) {
+    final entries = summary.entries;
+    if (!summary.isMultiCurrency) {
+      final single = entries.first;
+      return MoneyFormatter.format(
+        isDebt
+            ? single.summary.owedByUserMinor
+            : single.summary.owedToUserMinor,
+        currencyCode: single.currencyCode,
+        symbol: single.currencySymbol,
+      );
+    }
+
+    final nonZero = entries
+        .where(
+          (e) =>
+              (isDebt ? e.summary.owedByUserMinor : e.summary.owedToUserMinor) >
+              0,
+        )
+        .toList();
+    if (nonZero.isEmpty) {
+      final first = entries.first;
+      return MoneyFormatter.format(
+        0,
+        currencyCode: first.currencyCode,
+        symbol: first.currencySymbol,
+      );
+    }
+    return nonZero
+        .map(
+          (e) => MoneyFormatter.format(
+            isDebt ? e.summary.owedByUserMinor : e.summary.owedToUserMinor,
+            currencyCode: e.currencyCode,
+            symbol: e.currencySymbol,
+          ),
+        )
+        .join(' • ');
+  }
 
   @override
   Widget build(BuildContext context) {
-    final debtText = MoneyFormatter.format(
-      summary.owedByUserMinor,
-      currencyCode: currencyCode,
-      symbol: currencySymbol,
-    );
-    final creditText = MoneyFormatter.format(
-      summary.owedToUserMinor,
-      currencyCode: currencyCode,
-      symbol: currencySymbol,
-    );
+    final debtText = _formatTotals(isDebt: true);
+    final creditText = _formatTotals(isDebt: false);
 
     return Container(
       decoration: BoxDecoration(
@@ -1197,10 +1249,11 @@ class _TotalsFooterBar extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     debtText,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 16,
+                      fontSize: 15,
                       fontWeight: FontWeight.w800,
                       color: AppColors.debtForeground(context),
                     ),
@@ -1229,10 +1282,11 @@ class _TotalsFooterBar extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     creditText,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 16,
+                      fontSize: 15,
                       fontWeight: FontWeight.w800,
                       color: AppColors.creditForeground(context),
                     ),

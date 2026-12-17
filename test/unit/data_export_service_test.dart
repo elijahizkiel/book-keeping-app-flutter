@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:bookkeeping_app/core/errors/failures.dart';
 import 'package:bookkeeping_app/data/services/data_export_service.dart';
+import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
@@ -54,6 +55,8 @@ void main() {
           direction: TransactionDirection.owedToUser,
           status: SettlementStatus.pending,
           category: 'Food',
+          currencyCode: 'GBP',
+          currencySymbol: '£',
           date: DateTime(2026, 4, 2, 18, 0),
           notes: 'Line1\nLine2',
           createdAt: DateTime(2026, 4, 2, 18, 0),
@@ -83,19 +86,19 @@ void main() {
       expect(
         lines.first,
         equals(
-          'ID,Date,Friend,Description,Category,Direction,Status,AmountMinor,AmountFormatted,Notes',
+          'ID,Date,Friend,Description,Category,Direction,Status,Currency,AmountMinor,AmountFormatted,Notes',
         ),
       );
       expect(
         csv,
         contains(
-          'tx_1,2026-04-02,"Johnson, Alice","Dinner, ""Special""",Food,Owed to you,Pending,5025,€50.25,"Line1\nLine2"',
+          'tx_1,2026-04-02,"Johnson, Alice","Dinner, ""Special""",Food,Owed to you,Pending,GBP,5025,£50.25,"Line1\nLine2"',
         ),
       );
       expect(
         csv,
         contains(
-          'tx_2,2026-04-03,missing_friend,Taxi,Travel,You owe,Settled,1200,€12.00,',
+          'tx_2,2026-04-03,missing_friend,Taxi,Travel,You owe,Settled,EUR,1200,€12.00,',
         ),
       );
     });
@@ -106,6 +109,9 @@ void main() {
         name: 'Alice Johnson',
         email: 'alice@example.com',
         phone: '555-0101',
+        bankAccounts: const [
+          BankAccount(id: 'ba1', bankName: 'Chase', accountNumber: '12345678'),
+        ],
         createdAt: DateTime.utc(2026, 1, 1),
       );
       final tx = Transaction(
@@ -116,6 +122,8 @@ void main() {
         direction: TransactionDirection.owes,
         status: SettlementStatus.settled,
         category: 'Food',
+        currencyCode: 'ETB',
+        currencySymbol: 'Br',
         date: DateTime.utc(2026, 2, 1),
         notes: 'Note here',
         createdAt: DateTime.utc(2026, 2, 1),
@@ -127,9 +135,17 @@ void main() {
         currencyCode: 'GBP',
         currencySymbol: '£',
         userName: 'Sam',
+        userEmail: 'sam@example.com',
+        userPhone: '555-0999',
+        userBankAccounts: [
+          BankAccount(id: 'uba1', bankName: 'Monzo', accountNumber: '99887766'),
+        ],
         dateFormatPreference: AppDateFormatPreference.ddmmyyyy,
         localeCode: 'en',
         localStoragePermissionAcknowledged: true,
+        hideNetBalance: true,
+        hideCreditBalance: true,
+        hideDebtBalance: false,
       );
 
       final raw = service.generateFullBackupJson(
@@ -149,13 +165,23 @@ void main() {
       expect(prefMap['currencyCode'], equals('GBP'));
       expect(prefMap['currencySymbol'], equals('£'));
       expect(prefMap['userName'], equals('Sam'));
+      expect(prefMap['userEmail'], equals('sam@example.com'));
+      expect(prefMap['userPhone'], equals('555-0999'));
+      expect((prefMap['userBankAccounts'] as List).length, equals(1));
       expect(prefMap['dateFormatPreference'], equals('ddmmyyyy'));
       expect(prefMap['localeCode'], equals('en'));
       expect(prefMap['localStoragePermissionAcknowledged'], isTrue);
+      expect(prefMap['hideNetBalance'], isTrue);
+      expect(prefMap['hideCreditBalance'], isTrue);
+      expect(prefMap['hideDebtBalance'], isFalse);
 
       final friendsList = decoded['friends'] as List<dynamic>;
       expect(friendsList.length, equals(1));
       expect((friendsList.first as Map)['name'], equals('Alice Johnson'));
+      expect(
+        ((friendsList.first as Map)['bankAccounts'] as List).length,
+        equals(1),
+      );
 
       final txList = decoded['transactions'] as List<dynamic>;
       expect(txList.length, equals(1));
@@ -163,6 +189,7 @@ void main() {
         (txList.first as Map)['updatedAt'],
         equals('2026-02-02T00:00:00.000Z'),
       );
+      expect((txList.first as Map)['currencyCode'], equals('ETB'));
     });
 
     test(

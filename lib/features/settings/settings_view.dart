@@ -5,6 +5,7 @@ import 'package:bookkeeping_app/app/providers.dart';
 import 'package:bookkeeping_app/app/theme/app_colors.dart';
 import 'package:bookkeeping_app/core/constants/app_strings.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
+import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
 import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
@@ -236,6 +237,29 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     }
   }
 
+  String _userInitials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty || parts[0].isEmpty) return '?';
+    if (parts.length == 1) return parts[0][0].toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+
+  String _profileSubtitle(UserPreferences prefs) {
+    final parts = <String>[];
+    final email = prefs.userEmail?.trim();
+    if (email != null && email.isNotEmpty) parts.add(email);
+    final phone = prefs.userPhone?.trim();
+    if (phone != null && phone.isNotEmpty) parts.add(phone);
+    if (prefs.userBankAccounts.isNotEmpty) {
+      final count = prefs.userBankAccounts.length;
+      parts.add('$count bank ${count == 1 ? 'account' : 'accounts'}');
+    }
+    if (parts.isEmpty) {
+      return 'Add email, phone, or bank accounts';
+    }
+    return parts.join(' • ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final prefs = ref.watch(preferencesStateProvider);
@@ -275,6 +299,51 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
           children: [
             _SectionHeader(title: 'Profile'),
             const SizedBox(height: 8),
+            AppCard(
+              key: const Key('settings_profile_tile'),
+              onTap: () => _navigate(context, '/settings/profile'),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              semanticLabel:
+                  'User Profile: ${prefs.userName}, ${_profileSubtitle(prefs)}',
+              child: Row(
+                children: [
+                  AvatarBadge(
+                    initials: _userInitials(prefs.userName),
+                    radius: 22,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'User Profile & Bank Accounts',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary(context),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _profileSubtitle(prefs),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.textSecondary(context),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
             AppCard(
               key: const Key('settings_user_name_tile'),
               onTap: () => _showEditNameDialog(prefs),
@@ -402,10 +471,10 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
             ),
             const SizedBox(height: 10),
 
-            // Currency Selector (Guarded)
+            // Default Currency Selector (Guarded)
             _DropdownSettingCard<String>(
               icon: Icons.currency_exchange_rounded,
-              label: 'Currency',
+              label: 'Default Currency',
               dropdownKey: const Key('settings_currency_dropdown'),
               value: selectedCurrencyCode,
               items: currencies

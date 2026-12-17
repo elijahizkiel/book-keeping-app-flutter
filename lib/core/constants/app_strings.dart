@@ -62,6 +62,20 @@ class AppStrings {
     CurrencyOption(code: 'ETB', symbol: 'Br', label: 'ETB (Br)'),
   ];
 
+  static CurrencyOption currencyForCode(String code, {String? fallbackSymbol}) {
+    final normalized = code.trim().toUpperCase();
+    for (final option in supportedCurrencies) {
+      if (option.code == normalized) return option;
+    }
+    return CurrencyOption(
+      code: normalized.isEmpty ? 'USD' : normalized,
+      symbol: (fallbackSymbol != null && fallbackSymbol.trim().isNotEmpty)
+          ? fallbackSymbol.trim()
+          : (normalized == 'USD' ? '\$' : normalized),
+      label: normalized.isEmpty ? 'USD (\$)' : normalized,
+    );
+  }
+
   // Supported Languages (localization-ready)
   static const Map<String, String> supportedLanguages = {'en': 'English'};
 
@@ -90,7 +104,7 @@ class AppStrings {
     FaqEntry(
       category: 'Settings & Export',
       question: 'How do I change currency symbol?',
-      answer: 'Go to Settings > Currency and choose between USD (\$), EUR (€), GBP (£), or ETB (Br). All summaries will automatically update.',
+      answer: 'Go to Settings > Currency and choose between USD (\$), EUR (€), GBP (£), or ETB (Br) as your default currency, or select a specific currency when adding a transaction.',
     ),
     FaqEntry(
       category: 'Settings & Export',

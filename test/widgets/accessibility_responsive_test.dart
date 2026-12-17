@@ -17,6 +17,7 @@ import 'package:bookkeeping_app/features/friends/friend_detail_view.dart';
 import 'package:bookkeeping_app/features/friends/friends_view.dart';
 import 'package:bookkeeping_app/features/help/help_view.dart';
 import 'package:bookkeeping_app/features/onboarding/onboarding_view.dart';
+import 'package:bookkeeping_app/features/settings/profile_settings_view.dart';
 import 'package:bookkeeping_app/features/settings/settings_view.dart';
 import 'package:bookkeeping_app/features/splash/splash_view.dart';
 import 'package:bookkeeping_app/features/transactions/add_transaction_view.dart';
@@ -88,6 +89,10 @@ void main() {
       builder: () => const FriendDetailView(friendId: 'f1'),
     ),
     _ScreenCase(name: 'SettingsView', builder: () => const SettingsView()),
+    _ScreenCase(
+      name: 'ProfileSettingsView',
+      builder: () => const ProfileSettingsView(),
+    ),
     _ScreenCase(name: 'HelpView', builder: () => const HelpView()),
   ];
 

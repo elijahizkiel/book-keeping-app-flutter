@@ -29,7 +29,8 @@ The MVP completion followed a strict branch-per-phase workflow off `development`
 | **Phase 4** | `phase-4/friends-settings-help` | `e6a14f9` | `feat(phase-4): upgrade friends, settings, and help screens with B7/B8 fixes and router wiring` | 11 files (`+3786 / -744`): `FriendsView`, `AddFriendView`, `FriendDetailView`, `SettingsView`, `HelpView`, `router.dart`, widget tests |
 | **Phase 5** | `phase-5/e2e-a11y-verification` | `99ace7f` | `test(phase-5): add E2E integration tests, responsive/a11y suite, and CI integration_test check` | 6 files (`+1816 / -1`): `integration_test/` 9 E2E journeys, 125 responsive/a11y tests, `pubspec.yaml`, `.github/workflows/release-apk.yml` |
 | **Hardening** | `development` | `01e88ba` | `fix(hardening): resolve Gate 2 edge-case bugs with permanent regression tests` | 10 files (`+196 / -9`): `Money.parse` overflow guard, `Dismissible` delete failure handling, `FilterCriteria` partial date-bound clearing, `Persistent*Repository.clearAll` `remove()` guard + 4 regression tests |
-| **Phase 6** | `phase-6/implementation-docs-release` | *(squash-merged after Gate 1 & 2)* | `docs(phase-6): add implementation-docs suite and final release verification` | `implementation-docs/**` and `docs/index.md` cross-link |
+| **Phase 6** | `phase-6/implementation-docs-release` | `055ea40` | `docs(phase-6): add implementation-docs and JS-safe Money.parse bound` | `implementation-docs/**`, `docs/index.md`, JS-safe 53-bit `Money.parse` bound |
+| **Phase 7** | `phase-7/mvp-enhancements` | *(current squash)* | `feat(phase-7): add balance toggles, inline friend, per-tx currency, dynamic category icons, bank accounts, and user profile` | Balance visibility toggles, inline distinct friend add, per-transaction currency & symbol, unified category icons, multi-bank accounts, `ProfileSettingsView`, unit/widget/a11y/E2E tests |
 
 ---
 

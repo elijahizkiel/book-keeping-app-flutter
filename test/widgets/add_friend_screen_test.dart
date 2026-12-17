@@ -256,4 +256,79 @@ void main() {
       expect(find.text('Go Back'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'AddFriendView supports adding and removing multiple bank accounts with bank name',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final friendsRepo = InMemoryFriendsRepository(initial: []);
+      final fakePrefs = FakePreferencesRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: const MaterialApp(home: AddFriendView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('friend_name_field')),
+        'Diana Prince',
+      );
+      await tester.pumpAndSettle();
+
+      // Add first bank account
+      await tester.tap(find.byKey(const Key('add_bank_account_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('bank_name_field_0')),
+        'Commercial Bank',
+      );
+      await tester.enterText(
+        find.byKey(const Key('account_number_field_0')),
+        '100011223344',
+      );
+      await tester.pumpAndSettle();
+
+      // Add second bank account
+      await tester.tap(find.byKey(const Key('add_bank_account_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('bank_name_field_1')),
+        'Abyssinia Bank',
+      );
+      await tester.enterText(
+        find.byKey(const Key('account_number_field_1')),
+        '200099887766',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('friend_save_button')));
+      await tester.pumpAndSettle();
+
+      final friends = await friendsRepo.getFriends();
+      expect(friends, hasLength(1));
+      expect(friends.first.bankAccounts, hasLength(2));
+      expect(friends.first.bankAccounts[0].bankName, equals('Commercial Bank'));
+      expect(
+        friends.first.bankAccounts[0].accountNumber,
+        equals('100011223344'),
+      );
+      expect(friends.first.bankAccounts[1].bankName, equals('Abyssinia Bank'));
+      expect(
+        friends.first.bankAccounts[1].accountNumber,
+        equals('200099887766'),
+      );
+    },
+  );
 }

@@ -9,6 +9,7 @@ import 'package:bookkeeping_app/data/models/transaction_model.dart';
 import 'package:bookkeeping_app/data/repositories/local_preferences_repository.dart';
 import 'package:bookkeeping_app/data/repositories/persistent_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/persistent_transactions_repository.dart';
+import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/filter_criteria.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
@@ -416,6 +417,75 @@ void main() {
         (await txRepo.getTransactions()).map((t) => t.id),
         equals(['tx1']),
       );
+    });
+
+    test('persists Friend bankAccounts, Transaction currency, and UserPreferences profile & balance visibility across restarts', () async {
+      final prefs = await SharedPreferences.getInstance();
+
+      final friendsRepo1 = PersistentFriendsRepository(prefs);
+      final txRepo1 = PersistentTransactionsRepository(prefs);
+      final prefRepo1 = LocalPreferencesRepository(prefs);
+
+      await friendsRepo1.addFriend(
+        Friend(
+          id: 'f_bank_1',
+          name: 'Liam Bank',
+          bankAccounts: const [
+            BankAccount(id: 'b1', bankName: 'CBE', accountNumber: '10001234'),
+            BankAccount(id: 'b2', bankName: 'Awash', accountNumber: '20005678'),
+          ],
+          createdAt: DateTime(2026, 4, 1),
+        ),
+      );
+      await txRepo1.addTransaction(
+        Transaction(
+          id: 'tx_curr_1',
+          friendId: 'f_bank_1',
+          description: 'Flight',
+          amountMinor: 15000,
+          direction: TransactionDirection.owes,
+          currencyCode: 'ETB',
+          currencySymbol: 'Br',
+          date: DateTime(2026, 4, 2),
+          createdAt: DateTime(2026, 4, 2),
+        ),
+      );
+      await prefRepo1.setUserProfile(
+        userName: 'Noah',
+        email: 'noah@example.com',
+        phone: '555-7777',
+        bankAccounts: const [
+          BankAccount(id: 'ub1', bankName: 'Monzo', accountNumber: '44556677'),
+        ],
+      );
+      await prefRepo1.setBalanceVisibility(
+        hideNetBalance: true,
+        hideCreditBalance: true,
+        hideDebtBalance: false,
+      );
+
+      final friendsRepo2 = PersistentFriendsRepository(prefs);
+      final txRepo2 = PersistentTransactionsRepository(prefs);
+      final prefRepo2 = LocalPreferencesRepository(prefs);
+
+      final loadedFriend = await friendsRepo2.getFriendById('f_bank_1');
+      expect(loadedFriend?.bankAccounts, hasLength(2));
+      expect(loadedFriend?.bankAccounts[0].bankName, equals('CBE'));
+      expect(loadedFriend?.bankAccounts[1].accountNumber, equals('20005678'));
+
+      final loadedTx = await txRepo2.getTransactionById('tx_curr_1');
+      expect(loadedTx?.currencyCode, equals('ETB'));
+      expect(loadedTx?.currencySymbol, equals('Br'));
+
+      final loadedPrefs = await prefRepo2.getPreferences();
+      expect(loadedPrefs.userName, equals('Noah'));
+      expect(loadedPrefs.userEmail, equals('noah@example.com'));
+      expect(loadedPrefs.userPhone, equals('555-7777'));
+      expect(loadedPrefs.userBankAccounts, hasLength(1));
+      expect(loadedPrefs.userBankAccounts.first.bankName, equals('Monzo'));
+      expect(loadedPrefs.hideNetBalance, isTrue);
+      expect(loadedPrefs.hideCreditBalance, isTrue);
+      expect(loadedPrefs.hideDebtBalance, isFalse);
     });
   });
 }

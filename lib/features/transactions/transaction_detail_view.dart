@@ -9,6 +9,7 @@ import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
 import 'package:bookkeeping_app/core/widgets/app_button.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
+import 'package:bookkeeping_app/core/widgets/bank_accounts_section.dart';
 import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
 import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
 import 'package:bookkeeping_app/core/widgets/error_state.dart';
@@ -205,11 +206,25 @@ class _TransactionDetailViewState extends ConsumerState<TransactionDetailView> {
                       ? 'You owe $friendName'
                       : '$friendName owes you');
 
+            final txCurrencyCode = resolvedTx.resolveCurrencyCode(
+              prefs.currencyCode,
+            );
+            final txCurrencySymbol = resolvedTx.resolveCurrencySymbol(
+              txCurrencyCode == prefs.currencyCode
+                  ? prefs.currencySymbol
+                  : AppStrings.currencyForCode(txCurrencyCode).symbol,
+            );
+
             final formattedAmount = MoneyFormatter.format(
               resolvedTx.amountMinor,
-              currencyCode: prefs.currencyCode,
-              symbol: prefs.currencySymbol,
+              currencyCode: txCurrencyCode,
+              symbol: txCurrencySymbol,
             );
+
+            final showSettlementAccounts =
+                resolvedTx.isDebt &&
+                !resolvedTx.isSettled &&
+                (friend?.bankAccounts.isNotEmpty ?? false);
 
             return SingleChildScrollView(
               padding: const EdgeInsets.all(16),
@@ -310,8 +325,18 @@ class _TransactionDetailViewState extends ConsumerState<TransactionDetailView> {
                           icon: TransactionCategoryUtils.iconFor(
                             resolvedTx.category,
                           ),
+                          iconColor: TransactionCategoryUtils.colorFor(
+                            resolvedTx.category,
+                            context,
+                          ),
                           label: 'Category',
                           value: resolvedTx.category,
+                        ),
+                        const Divider(),
+                        _DetailRow(
+                          icon: Icons.currency_exchange_rounded,
+                          label: 'Currency',
+                          value: '$txCurrencyCode ($txCurrencySymbol)',
                         ),
                         const Divider(),
                         _DetailRow(
@@ -334,6 +359,16 @@ class _TransactionDetailViewState extends ConsumerState<TransactionDetailView> {
                       ],
                     ),
                   ),
+
+                  if (showSettlementAccounts) ...[
+                    const SizedBox(height: 12),
+                    BankAccountsCard(
+                      accounts: friend!.bankAccounts,
+                      title: 'Pay $friendName to Settle',
+                      subtitle: 'Copy a bank account number below to settle what you owe.',
+                    ),
+                  ],
+
                   const SizedBox(height: 14),
 
                   // Action Buttons
@@ -388,6 +423,7 @@ class _TransactionDetailViewState extends ConsumerState<TransactionDetailView> {
 
 class _DetailRow extends StatelessWidget {
   final IconData icon;
+  final Color? iconColor;
   final String label;
   final String value;
   final VoidCallback? onTap;
@@ -395,6 +431,7 @@ class _DetailRow extends StatelessWidget {
   const _DetailRow({
     super.key,
     required this.icon,
+    this.iconColor,
     required this.label,
     required this.value,
     this.onTap,
@@ -402,6 +439,12 @@ class _DetailRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveIconColor =
+        iconColor ??
+        (AppColors.isDark(context)
+            ? AppColors.primaryLight
+            : AppColors.primaryDark);
+
     final content = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 48),
       child: Padding(
@@ -412,19 +455,13 @@ class _DetailRow extends StatelessWidget {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: AppColors.primary.withValues(
+                color: effectiveIconColor.withValues(
                   alpha: AppColors.isDark(context) ? 0.2 : 0.12,
                 ),
                 shape: BoxShape.circle,
               ),
               alignment: Alignment.center,
-              child: Icon(
-                icon,
-                size: 18,
-                color: AppColors.isDark(context)
-                    ? AppColors.primaryLight
-                    : AppColors.primaryDark,
-              ),
+              child: Icon(icon, size: 18, color: effectiveIconColor),
             ),
             const SizedBox(width: 12),
             Expanded(

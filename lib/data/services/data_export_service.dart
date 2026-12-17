@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:bookkeeping_app/core/constants/app_strings.dart';
 import 'package:bookkeeping_app/core/errors/failures.dart';
 import 'package:bookkeeping_app/core/formatting/date_formatter.dart';
 import 'package:bookkeeping_app/core/formatting/money_formatter.dart';
@@ -36,7 +37,7 @@ class DataExportService {
   }) {
     final buffer = StringBuffer();
     buffer.writeln(
-      'ID,Date,Friend,Description,Category,Direction,Status,AmountMinor,AmountFormatted,Notes',
+      'ID,Date,Friend,Description,Category,Direction,Status,Currency,AmountMinor,AmountFormatted,Notes',
     );
 
     for (final tx in transactions) {
@@ -46,10 +47,15 @@ class DataExportService {
           ? 'Owed to you'
           : 'You owe';
       final statusStr = tx.isSettled ? 'Settled' : 'Pending';
+      final txCurrencyCode = tx.resolveCurrencyCode(currencyCode);
+      final fallbackSymbol = txCurrencyCode == currencyCode
+          ? currencySymbol
+          : AppStrings.currencyForCode(txCurrencyCode).symbol;
+      final txCurrencySymbol = tx.resolveCurrencySymbol(fallbackSymbol);
       final amountFormatted = MoneyFormatter.format(
         tx.amountMinor,
-        currencyCode: currencyCode,
-        symbol: currencySymbol,
+        currencyCode: txCurrencyCode,
+        symbol: txCurrencySymbol,
       );
 
       final row = [
@@ -60,6 +66,7 @@ class DataExportService {
         tx.category,
         directionStr,
         statusStr,
+        txCurrencyCode,
         tx.amountMinor.toString(),
         amountFormatted,
         tx.notes ?? '',
@@ -86,10 +93,18 @@ class DataExportService {
         'currencyCode': preferences.currencyCode,
         'currencySymbol': preferences.currencySymbol,
         'userName': preferences.userName,
+        'userEmail': preferences.userEmail,
+        'userPhone': preferences.userPhone,
+        'userBankAccounts': preferences.userBankAccounts
+            .map((a) => a.toJson())
+            .toList(),
         'dateFormatPreference': preferences.dateFormatPreference.name,
         'localeCode': preferences.localeCode,
         'localStoragePermissionAcknowledged':
             preferences.localStoragePermissionAcknowledged,
+        'hideNetBalance': preferences.hideNetBalance,
+        'hideCreditBalance': preferences.hideCreditBalance,
+        'hideDebtBalance': preferences.hideDebtBalance,
       },
       'friends': friends.map(FriendModel.toJson).toList(),
       'transactions': transactions.map(TransactionModel.toJson).toList(),

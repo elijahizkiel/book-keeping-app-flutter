@@ -8,6 +8,7 @@ import 'package:bookkeeping_app/core/constants/app_strings.dart';
 import 'package:bookkeeping_app/core/formatting/date_formatter.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_transactions_repository.dart';
+import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
 import 'package:bookkeeping_app/features/transactions/transaction_detail_view.dart';
 
@@ -218,6 +219,44 @@ void main() {
       expect(find.text('Transaction not found'), findsOneWidget);
       expect(find.text('Go Back'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'TransactionDetailView renders transaction-specific currency and friend bank accounts for owed debts',
+    (tester) async {
+      final bobWithBank = SampleData.friendBob.copyWith(
+        bankAccounts: const [
+          BankAccount(id: 'ba1', bankName: 'CBE', accountNumber: '1000998877'),
+        ],
+      );
+      final friendsRepo = InMemoryFriendsRepository(initial: [bobWithBank]);
+      final eurDebt = SampleData.tx2Debt.copyWith(
+        currencyCode: 'EUR',
+        currencySymbol: '€',
+      );
+      final txRepo = InMemoryTransactionsRepository(initial: [eurDebt]);
+      final fakePrefs = FakePreferencesRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(txRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: MaterialApp(
+            home: TransactionDetailView(transactionId: eurDebt.id),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('€20.00'), findsOneWidget);
+      expect(find.text('EUR (€)'), findsOneWidget);
+      expect(find.text('Pay Bob Smith to Settle'), findsOneWidget);
+      expect(find.text('CBE'), findsOneWidget);
+      expect(find.text('1000998877'), findsOneWidget);
     },
   );
 }

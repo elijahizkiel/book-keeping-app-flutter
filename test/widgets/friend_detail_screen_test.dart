@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +9,7 @@ import 'package:bookkeeping_app/app/theme/app_theme.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_friends_repository.dart';
 import 'package:bookkeeping_app/data/repositories/in_memory_transactions_repository.dart';
+import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
 import 'package:bookkeeping_app/features/friends/friend_detail_view.dart';
 
@@ -260,6 +262,80 @@ void main() {
 
       expect(find.text('Friend not found'), findsOneWidget);
       expect(find.text('Go Back'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'FriendDetailView displays friend bank accounts, copies account number, and surfaces them when settling owed balance',
+    (tester) async {
+      String? copiedAccount;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedAccount =
+                  (call.arguments as Map<dynamic, dynamic>)['text'] as String?;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final friendWithBanks = SampleData.friendBob.copyWith(
+        bankAccounts: const [
+          BankAccount(
+            id: 'ba1',
+            bankName: 'Chase',
+            accountNumber: '1122334455',
+          ),
+          BankAccount(
+            id: 'ba2',
+            bankName: 'Dashen Bank',
+            accountNumber: '5544332211',
+          ),
+        ],
+      );
+      final friendsRepo = InMemoryFriendsRepository(initial: [friendWithBanks]);
+      final txRepo = InMemoryTransactionsRepository(
+        initial: [SampleData.tx2Debt],
+      );
+      final fakePrefs = FakePreferencesRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(txRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: MaterialApp(
+            home: FriendDetailView(friendId: friendWithBanks.id),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Bank Accounts'), findsOneWidget);
+      expect(find.text('Chase'), findsOneWidget);
+      expect(find.text('1122334455'), findsOneWidget);
+      expect(find.text('Dashen Bank'), findsOneWidget);
+      expect(find.text('5544332211'), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const Key('copy_bank_account_0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('copy_bank_account_0')));
+      await tester.pumpAndSettle();
+      expect(copiedAccount, equals('1122334455'));
+      expect(find.text('Copied Chase account number'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const Key('friend_detail_settle_all_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Settle All Balances?'), findsOneWidget);
+      expect(find.text('Chase: 1122334455'), findsOneWidget);
+      expect(find.text('Dashen Bank: 5544332211'), findsOneWidget);
     },
   );
 }

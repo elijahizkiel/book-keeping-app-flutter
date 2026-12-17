@@ -332,10 +332,14 @@ void main() {
           find.byKey(const Key('tx_save_button')),
         );
 
-        // Dashboard reflects +$30.00 net, $50.00 owed to you, $20.00 you owe
+        // Dashboard reflects +$30.00 net, $50.00 owed to you, and You owe hidden until toggled
         expect(find.text('You Are Owed Net'), findsOneWidget);
         expect(find.text('+\$30.00'), findsOneWidget);
         expect(find.text('\$50.00'), findsWidgets);
+        await tester.tap(
+          find.byKey(const Key('dashboard_toggle_debt_visibility')),
+        );
+        await tester.pumpAndSettle();
         expect(find.text('\$20.00'), findsWidgets);
 
         // Filter Transactions to 'I owe' + search 'Uber' (B1 isolation check)
@@ -539,12 +543,16 @@ void main() {
           findsOneWidget,
         );
 
-        // Go back to Dashboard -> net should now be 25 - 10 = +$15.00
+        // Allow snackbar to clear, then go back to Dashboard -> net should now be 25 - 10 = +$15.00
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
         await tester.pageBack();
         await tester.pumpAndSettle();
         expect(find.text('+\$15.00'), findsOneWidget);
 
         // Re-open Concert Tickets -> Mark as Active (unsettle)
+        await tester.ensureVisible(find.text('Concert Tickets'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Concert Tickets'));
         await tester.pumpAndSettle();
         await E2eHarness.scrollAndTap(
@@ -988,9 +996,29 @@ void main() {
         // Allow the floating SnackBar (4s) to dismiss before later FAB interactions.
         await tester.pump(const Duration(seconds: 5));
         await tester.pumpAndSettle();
+        // Configure Dark theme, GBP (£), dd/MM/yyyy date format before adding transactions
+        await E2eHarness.tapNavTab(tester, 'Settings');
+        await tester.tap(find.byKey(const Key('settings_dark_mode_switch')));
+        await tester.pumpAndSettle();
+
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_currency_dropdown')),
+        );
+        await tester.tap(find.text('GBP (£)').last);
+        await tester.pumpAndSettle();
+
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('settings_date_format_dropdown')),
+        );
+        await tester.tap(find.text('dd/MM/yyyy').last);
+        await tester.pumpAndSettle();
+
         await E2eHarness.tapNavTab(tester, 'Home');
         await tester.tap(find.byKey(const Key('dashboard_add_expense_action')));
         await tester.pumpAndSettle();
+        expect(find.text('Amount (£)'), findsOneWidget);
         await tester.enterText(
           find.byKey(const Key('tx_amount_field')),
           '60.00',
@@ -1023,25 +1051,6 @@ void main() {
           find.byKey(const Key('tx_save_button')),
         );
 
-        // Configure Dark theme, GBP (£), dd/MM/yyyy date format
-        await E2eHarness.tapNavTab(tester, 'Settings');
-        await tester.tap(find.byKey(const Key('settings_dark_mode_switch')));
-        await tester.pumpAndSettle();
-
-        await E2eHarness.scrollAndTap(
-          tester,
-          find.byKey(const Key('settings_currency_dropdown')),
-        );
-        await tester.tap(find.text('GBP (£)').last);
-        await tester.pumpAndSettle();
-
-        await E2eHarness.scrollAndTap(
-          tester,
-          find.byKey(const Key('settings_date_format_dropdown')),
-        );
-        await tester.tap(find.text('dd/MM/yyyy').last);
-        await tester.pumpAndSettle();
-
         // Simulate full cold restart with brand-new ProviderScope & repositories backed by same SharedPreferences
         final session2 = await E2eHarness.restartApp(tester, session1);
 
@@ -1050,6 +1059,10 @@ void main() {
         expect(find.text('Hello, Elena'), findsOneWidget);
         expect(find.text('+£45.00'), findsOneWidget);
         expect(find.text('£60.00'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const Key('dashboard_toggle_debt_visibility')),
+        );
+        await tester.pumpAndSettle();
         expect(find.text('£15.00'), findsOneWidget);
 
         // Dark theme survived restart
@@ -1074,6 +1087,172 @@ void main() {
         expect(persistedTxs.length, equals(2));
         expect(persistedPrefs.userName, equals('Elena'));
         expect(persistedPrefs.currencyCode, equals('GBP'));
+      },
+    );
+
+    testWidgets(
+      '10. New MVP features: Dashboard eye toggles, inline friend + currency + category icon, friend bank accounts, and User Profile persistence',
+      (tester) async {
+        final session1 = await E2eHarness.createSession(
+          initialPrefs: {'pref_onboarding_completed': true},
+        );
+        await E2eHarness.launchApp(tester, session1);
+
+        // Configure User Profile (name, email, phone, personal bank account)
+        await E2eHarness.tapNavTab(tester, 'Settings');
+        await tester.tap(find.byKey(const Key('settings_profile_tile')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('profile_name_field')),
+          'Devon Brooks',
+        );
+        await tester.enterText(
+          find.byKey(const Key('profile_email_field')),
+          'devon@example.com',
+        );
+        await tester.enterText(
+          find.byKey(const Key('profile_phone_field')),
+          '+1 555-3300',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('add_bank_account_button')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('bank_name_field_0')),
+          'Citi',
+        );
+        await tester.enterText(
+          find.byKey(const Key('account_number_field_0')),
+          '77889900',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('profile_save_button')),
+        );
+        // Allow 'Profile updated' floating SnackBar to dismiss before tapping FAB.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        // Add Friend with 2 bank accounts
+        await E2eHarness.tapNavTab(tester, 'Friends');
+        await tester.tap(find.byKey(const Key('friends_add_fab')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('friend_name_field')),
+          'Nadia Patel',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('add_bank_account_button')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('bank_name_field_0')),
+          'Chase',
+        );
+        await tester.enterText(
+          find.byKey(const Key('account_number_field_0')),
+          '111222333',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('add_bank_account_button')),
+        );
+        await tester.enterText(
+          find.byKey(const Key('bank_name_field_1')),
+          'Monzo',
+        );
+        await tester.enterText(
+          find.byKey(const Key('account_number_field_1')),
+          '444555666',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('friend_save_button')),
+        );
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        // Add an owed transaction in USD for Nadia
+        await E2eHarness.tapNavTab(tester, 'Home');
+        await tester.tap(find.byKey(const Key('dashboard_add_expense_action')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('I owe (-)'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('tx_amount_field')),
+          '30.00',
+        );
+        await tester.enterText(
+          find.byKey(const Key('tx_description_field')),
+          'Shared Dinner',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('tx_save_button')),
+        );
+
+        // Add a second transaction using inline New Friend + ETB currency + Travel category
+        await tester.tap(find.byKey(const Key('dashboard_add_fab')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('tx_friend_mode_new')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('tx_new_friend_name_field')),
+          'Kofi Mensah',
+        );
+        await tester.tap(find.byKey(const Key('tx_currency_dropdown')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('ETB (Br)').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Amount (Br)'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('tx_category_dropdown')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Travel').last);
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.directions_car_outlined), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const Key('tx_amount_field')),
+          '250.00',
+        );
+        await tester.enterText(
+          find.byKey(const Key('tx_description_field')),
+          'Train Ticket',
+        );
+        await E2eHarness.scrollAndTap(
+          tester,
+          find.byKey(const Key('tx_save_button')),
+        );
+
+        // Verify multi-currency separation & independent eye toggles
+        expect(find.text('Hello, Devon Brooks'), findsOneWidget);
+        expect(find.text('ETB: +Br250.00'), findsOneWidget);
+        expect(find.text('\$30.00'), findsNothing);
+        await tester.tap(
+          find.byKey(const Key('dashboard_toggle_debt_visibility')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('\$30.00'), findsWidgets);
+
+        // Verify Friend bank accounts on owed TransactionDetail
+        await tester.tap(find.text('Shared Dinner'));
+        await tester.pumpAndSettle();
+        expect(find.text('Pay Nadia Patel to Settle'), findsOneWidget);
+        expect(find.text('Chase'), findsOneWidget);
+        expect(find.text('111222333'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // Cold restart preserves profile, bank accounts, and per-transaction currency
+        final session2 = await E2eHarness.restartApp(tester, session1);
+        final prefs2 = await session2.prefsRepo.getPreferences();
+        expect(prefs2.userName, equals('Devon Brooks'));
+        expect(prefs2.userEmail, equals('devon@example.com'));
+        expect(prefs2.userBankAccounts.first.bankName, equals('Citi'));
+        expect(prefs2.hideDebtBalance, isFalse);
       },
     );
   });

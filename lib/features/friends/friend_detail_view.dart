@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -11,12 +12,15 @@ import 'package:bookkeeping_app/core/widgets/activity_tile.dart';
 import 'package:bookkeeping_app/core/widgets/app_button.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
+import 'package:bookkeeping_app/core/widgets/bank_accounts_section.dart';
 import 'package:bookkeeping_app/core/widgets/confirm_dialog.dart';
 import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
 import 'package:bookkeeping_app/core/widgets/error_state.dart';
 import 'package:bookkeeping_app/core/widgets/loading_state.dart';
+import 'package:bookkeeping_app/domain/entities/balance_summary.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
+import 'package:bookkeeping_app/features/transactions/widgets/transaction_category_utils.dart';
 
 class FriendDetailView extends ConsumerStatefulWidget {
   final String friendId;
@@ -59,16 +63,113 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
     ]);
   }
 
-  Future<void> _confirmAndSettleAll(Friend friend) async {
+  Future<void> _confirmAndSettleAll(
+    Friend friend,
+    MultiCurrencyBalanceSummary multiBalance,
+  ) async {
     if (_isMutating) return;
 
-    final confirmed = await showConfirmDialog(
-      context,
-      title: 'Settle All Balances?',
-      message: 'Mark all pending transactions with ${friend.name} as settled?',
-      confirmLabel: 'Settle All',
-      icon: Icons.done_all_rounded,
-    );
+    final hasAnyDebt = multiBalance.entries.any((e) => e.summary.isNegative);
+    bool confirmed;
+
+    if (hasAnyDebt && friend.bankAccounts.isNotEmpty) {
+      confirmed =
+          await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) {
+              return AlertDialog(
+                icon: const Icon(
+                  Icons.done_all_rounded,
+                  color: AppColors.primary,
+                  size: 30,
+                ),
+                title: const Text('Settle All Balances?'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Mark all pending transactions with ${friend.name} as settled?',
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${friend.name}\'s Bank Accounts:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary(dialogContext),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      for (final account in friend.bankAccounts)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${account.bankName}: ${account.accountNumber}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip:
+                                    'Copy ${account.bankName} account number',
+                                constraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                                icon: const Icon(Icons.copy_rounded, size: 18),
+                                onPressed: () async {
+                                  await Clipboard.setData(
+                                    ClipboardData(text: account.accountNumber),
+                                  );
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Copied ${account.bankName} account number',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text(AppStrings.cancel),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('Settle All'),
+                  ),
+                ],
+              );
+            },
+          ) ??
+          false;
+    } else {
+      confirmed = await showConfirmDialog(
+        context,
+        title: 'Settle All Balances?',
+        message:
+            'Mark all pending transactions with ${friend.name} as settled?',
+        confirmLabel: 'Settle All',
+        icon: Icons.done_all_rounded,
+      );
+    }
+
     if (!confirmed || !mounted) return;
 
     setState(() => _isMutating = true);
@@ -156,38 +257,13 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
     return entries;
   }
 
-  IconData _categoryIconFor(String category) {
-    final lower = category.toLowerCase();
-    if (lower.contains('food') ||
-        lower.contains('drink') ||
-        lower.contains('dinner') ||
-        lower.contains('lunch') ||
-        lower.contains('coffee')) {
-      return Icons.restaurant_rounded;
-    }
-    if (lower.contains('grocer') || lower.contains('shop')) {
-      return Icons.shopping_cart_outlined;
-    }
-    if (lower.contains('travel') ||
-        lower.contains('uber') ||
-        lower.contains('gas') ||
-        lower.contains('ride')) {
-      return Icons.directions_car_outlined;
-    }
-    if (lower.contains('movie') || lower.contains('entertain')) {
-      return Icons.movie_outlined;
-    }
-    if (lower.contains('rent') || lower.contains('bill')) {
-      return Icons.receipt_long_outlined;
-    }
-    return Icons.payments_outlined;
-  }
-
   @override
   Widget build(BuildContext context) {
     final friendsAsync = ref.watch(friendsListProvider);
     final transactionsAsync = ref.watch(allTransactionsProvider);
-    final balance = ref.watch(friendBalanceProvider(widget.friendId));
+    final multiBalance = ref.watch(
+      multiCurrencyFriendBalanceProvider(widget.friendId),
+    );
     final prefs = ref.watch(preferencesStateProvider);
 
     final currentFriend = friendsAsync.maybeWhen(
@@ -278,12 +354,19 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
             }
 
             final resolvedFriend = friend;
-            final cardBg = balance.isZero
+            final primaryEntry = multiBalance.primary;
+            final balance = primaryEntry.summary;
+            final extraEntries = multiBalance.entries
+                .skip(1)
+                .where((e) => !e.summary.isZero)
+                .toList();
+
+            final cardBg = multiBalance.isAllZero
                 ? AppColors.neutralSurface(context)
                 : (balance.isNegative
                       ? AppColors.debtSurface(context)
                       : AppColors.creditSurface(context));
-            final cardFg = balance.isZero
+            final cardFg = multiBalance.isAllZero
                 ? AppColors.textSecondary(context)
                 : (balance.isNegative
                       ? AppColors.debtForeground(context)
@@ -370,7 +453,7 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                         ],
                         const SizedBox(height: 16),
 
-                        // Per-Friend Net Balance Card (theme-aware)
+                        // Per-Friend Net Balance Card (theme-aware & multi-currency)
                         SizedBox(
                           width: double.infinity,
                           child: AppCard(
@@ -384,7 +467,7 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                               vertical: 16,
                             ),
                             semanticLabel:
-                                '$balanceLabel ${MoneyFormatter.format(balance.netBalanceMinor.abs(), currencyCode: prefs.currencyCode, symbol: prefs.currencySymbol)}',
+                                '$balanceLabel ${MoneyFormatter.format(balance.netBalanceMinor.abs(), currencyCode: primaryEntry.currencyCode, symbol: primaryEntry.currencySymbol)}',
                             child: Column(
                               children: [
                                 Row(
@@ -420,8 +503,8 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                                   child: Text(
                                     MoneyFormatter.format(
                                       balance.netBalanceMinor.abs(),
-                                      currencyCode: prefs.currencyCode,
-                                      symbol: prefs.currencySymbol,
+                                      currencyCode: primaryEntry.currencyCode,
+                                      symbol: primaryEntry.currencySymbol,
                                     ),
                                     style: TextStyle(
                                       fontSize: 28,
@@ -430,6 +513,47 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                                     ),
                                   ),
                                 ),
+                                if (extraEntries.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: extraEntries.map((currEntry) {
+                                      final cNet =
+                                          currEntry.summary.netBalanceMinor;
+                                      final cIsDebt = cNet < 0;
+                                      final formatted = MoneyFormatter.format(
+                                        cNet.abs(),
+                                        currencyCode: currEntry.currencyCode,
+                                        symbol: currEntry.currencySymbol,
+                                      );
+                                      final label = cIsDebt
+                                          ? '${AppStrings.youOwe} $formatted'
+                                          : '${AppStrings.owedToYou} $formatted';
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: cardFg.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(
+                                            16,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          label,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: cardFg,
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -437,6 +561,17 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                       ],
                     ),
                   ),
+
+                  if (resolvedFriend.bankAccounts.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    BankAccountsCard(
+                      accounts: resolvedFriend.bankAccounts,
+                      title: 'Bank Accounts',
+                      subtitle:
+                          'Use these account numbers when settling amounts you owe ${resolvedFriend.name}.',
+                    ),
+                  ],
+
                   const SizedBox(height: 20),
 
                   // Action Buttons
@@ -455,7 +590,7 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                                 ),
                         ),
                       ),
-                      if (!balance.isZero) ...[
+                      if (!multiBalance.isAllZero) ...[
                         const SizedBox(width: 12),
                         Expanded(
                           child: AppButton(
@@ -464,8 +599,10 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                             variant: AppButtonVariant.secondary,
                             icon: Icons.done_all_rounded,
                             isLoading: _isMutating,
-                            onPressed: () =>
-                                _confirmAndSettleAll(resolvedFriend),
+                            onPressed: () => _confirmAndSettleAll(
+                              resolvedFriend,
+                              multiBalance,
+                            ),
                           ),
                         ),
                       ],
@@ -533,6 +670,16 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                           }
 
                           final tx = entry.transaction!;
+                          final txCurrencyCode = tx.resolveCurrencyCode(
+                            prefs.currencyCode,
+                          );
+                          final txCurrencySymbol = tx.resolveCurrencySymbol(
+                            txCurrencyCode == prefs.currencyCode
+                                ? prefs.currencySymbol
+                                : AppStrings.currencyForCode(txCurrencyCode)
+                                      .symbol,
+                          );
+
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
                             child: ActivityTile(
@@ -542,13 +689,15 @@ class _FriendDetailViewState extends ConsumerState<FriendDetailView> {
                               amountMinor: tx.amountMinor,
                               isDebt: tx.isDebt,
                               isSettled: tx.isSettled,
-                              categoryIcon: _categoryIconFor(tx.category),
+                              categoryIcon: TransactionCategoryUtils.iconFor(
+                                tx.category,
+                              ),
                               dateLabel: DateFormatter.formatFull(
                                 tx.date,
                                 format: prefs.dateFormatPreference,
                               ),
-                              currencyCode: prefs.currencyCode,
-                              currencySymbol: prefs.currencySymbol,
+                              currencyCode: txCurrencyCode,
+                              currencySymbol: txCurrencySymbol,
                               onTap: () => _navigate(
                                 context,
                                 '/transactions/detail/${tx.id}',

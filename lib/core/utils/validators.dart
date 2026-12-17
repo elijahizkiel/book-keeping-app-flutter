@@ -59,4 +59,36 @@ class Validators {
     }
     return null;
   }
+
+  static String? validateBankName(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Bank name is required';
+    }
+    final trimmed = value.trim();
+    if (trimmed.length < 2) {
+      return 'Bank name must be at least 2 characters';
+    }
+    if (trimmed.length > 60) {
+      return 'Bank name cannot exceed 60 characters';
+    }
+    return null;
+  }
+
+  static String? validateAccountNumber(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'Account number is required';
+    }
+    final trimmed = value.trim();
+    if (trimmed.length > 34) {
+      return 'Account number cannot exceed 34 characters';
+    }
+    if (!RegExp(r'^[A-Za-z0-9\s\-]+$').hasMatch(trimmed)) {
+      return 'Use letters, numbers, spaces, or hyphens only';
+    }
+    final alnum = trimmed.replaceAll(RegExp(r'[^A-Za-z0-9]'), '');
+    if (alnum.length < 4) {
+      return 'Account number must be at least 4 characters';
+    }
+    return null;
+  }
 }

@@ -16,6 +16,8 @@ class Transaction {
   final TransactionDirection direction;
   final SettlementStatus status;
   final String category;
+  final String? currencyCode;
+  final String? currencySymbol;
   final DateTime date;
   final String? notes;
   final DateTime createdAt;
@@ -29,6 +31,8 @@ class Transaction {
     required this.direction,
     this.status = SettlementStatus.pending,
     this.category = 'General',
+    this.currencyCode,
+    this.currencySymbol,
     required this.date,
     this.notes,
     required this.createdAt,
@@ -40,6 +44,16 @@ class Transaction {
   bool get isDebt => direction == TransactionDirection.owes;
   bool get isCredit => direction == TransactionDirection.owedToUser;
 
+  String resolveCurrencyCode(String fallbackCode) {
+    final code = currencyCode?.trim();
+    return (code == null || code.isEmpty) ? fallbackCode : code;
+  }
+
+  String resolveCurrencySymbol(String fallbackSymbol) {
+    final symbol = currencySymbol?.trim();
+    return (symbol == null || symbol.isEmpty) ? fallbackSymbol : symbol;
+  }
+
   Transaction copyWith({
     String? id,
     String? friendId,
@@ -48,6 +62,8 @@ class Transaction {
     TransactionDirection? direction,
     SettlementStatus? status,
     String? category,
+    String? currencyCode,
+    String? currencySymbol,
     DateTime? date,
     String? notes,
     DateTime? createdAt,
@@ -61,6 +77,8 @@ class Transaction {
       direction: direction ?? this.direction,
       status: status ?? this.status,
       category: category ?? this.category,
+      currencyCode: currencyCode ?? this.currencyCode,
+      currencySymbol: currencySymbol ?? this.currencySymbol,
       date: date ?? this.date,
       notes: notes ?? this.notes,
       createdAt: createdAt ?? this.createdAt,
@@ -80,6 +98,8 @@ class Transaction {
           direction == other.direction &&
           status == other.status &&
           category == other.category &&
+          currencyCode == other.currencyCode &&
+          currencySymbol == other.currencySymbol &&
           date == other.date &&
           notes == other.notes;
 
@@ -92,6 +112,8 @@ class Transaction {
       direction.hashCode ^
       status.hashCode ^
       category.hashCode ^
+      currencyCode.hashCode ^
+      currencySymbol.hashCode ^
       date.hashCode ^
       notes.hashCode;
 }

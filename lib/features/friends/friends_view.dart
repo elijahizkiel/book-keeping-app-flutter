@@ -100,13 +100,16 @@ class _FriendsViewState extends ConsumerState<FriendsView> {
     if (email != null && email.isNotEmpty) return email;
     final phone = friend.phone?.trim();
     if (phone != null && phone.isNotEmpty) return phone;
+    if (friend.bankAccounts.isNotEmpty) {
+      final count = friend.bankAccounts.length;
+      return '$count bank ${count == 1 ? 'account' : 'accounts'}';
+    }
     return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final friendsAsync = ref.watch(friendsListProvider);
-    final prefs = ref.watch(preferencesStateProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -255,14 +258,26 @@ class _FriendsViewState extends ConsumerState<FriendsView> {
                         }
 
                         final friend = entry.friend!;
-                        final balance = ref.watch(
-                          friendBalanceProvider(friend.id),
+                        final multiBalance = ref.watch(
+                          multiCurrencyFriendBalanceProvider(friend.id),
                         );
+                        final primaryEntry = multiBalance.primary;
+                        final extraEntries = multiBalance.entries
+                            .skip(1)
+                            .where((e) => !e.summary.isZero)
+                            .toList();
+
                         final secondary = _secondaryContact(friend);
-                        final semanticBalance = balance.isZero
+                        final semanticBalance = multiBalance.isAllZero
                             ? 'Settled'
-                            : '${balance.isNegative ? AppStrings.youOwe : AppStrings.owedToYou} '
-                                  '${MoneyFormatter.format(balance.netBalanceMinor.abs(), currencyCode: prefs.currencyCode, symbol: prefs.currencySymbol)}';
+                            : multiBalance.entries
+                                  .where((e) => !e.summary.isZero)
+                                  .map(
+                                    (e) =>
+                                        '${e.summary.isNegative ? AppStrings.youOwe : AppStrings.owedToYou} '
+                                        '${MoneyFormatter.format(e.summary.netBalanceMinor.abs(), currencyCode: e.currencyCode, symbol: e.currencySymbol)}',
+                                  )
+                                  .join(', ');
 
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -323,12 +338,35 @@ class _FriendsViewState extends ConsumerState<FriendsView> {
                                   constraints: const BoxConstraints(
                                     maxWidth: 144,
                                   ),
-                                  child: BalancePill(
-                                    amountMinor: balance.netBalanceMinor.abs(),
-                                    isDebt: balance.isNegative,
-                                    isSettled: balance.isZero,
-                                    currencyCode: prefs.currencyCode,
-                                    currencySymbol: prefs.currencySymbol,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      BalancePill(
+                                        amountMinor: primaryEntry
+                                            .summary
+                                            .netBalanceMinor
+                                            .abs(),
+                                        isDebt: primaryEntry.summary.isNegative,
+                                        isSettled: multiBalance.isAllZero,
+                                        currencyCode: primaryEntry.currencyCode,
+                                        currencySymbol:
+                                            primaryEntry.currencySymbol,
+                                      ),
+                                      for (final extra in extraEntries) ...[
+                                        const SizedBox(height: 4),
+                                        BalancePill(
+                                          amountMinor: extra
+                                              .summary
+                                              .netBalanceMinor
+                                              .abs(),
+                                          isDebt: extra.summary.isNegative,
+                                          isSettled: false,
+                                          currencyCode: extra.currencyCode,
+                                          currencySymbol: extra.currencySymbol,
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                                 const SizedBox(width: 4),

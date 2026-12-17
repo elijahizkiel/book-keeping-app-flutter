@@ -86,5 +86,46 @@ void main() {
       expect(aliceSummary.owedByUserMinor, equals(1500));
       expect(aliceSummary.netBalanceMinor, equals(3500));
     });
+
+    test('MultiCurrencyBalanceSummary groups currencies separately', () {
+      final now = DateTime.now();
+      final txs = [
+        Transaction(
+          id: 'u1',
+          friendId: 'f1',
+          description: 'USD Credit',
+          amountMinor: 5000,
+          direction: TransactionDirection.owedToUser,
+          currencyCode: 'USD',
+          currencySymbol: '\$',
+          date: now,
+          createdAt: now,
+        ),
+        Transaction(
+          id: 'e1',
+          friendId: 'f1',
+          description: 'EUR Debt',
+          amountMinor: 3000,
+          direction: TransactionDirection.owes,
+          currencyCode: 'EUR',
+          currencySymbol: '€',
+          date: now,
+          createdAt: now,
+        ),
+      ];
+
+      final multi = MultiCurrencyBalanceSummary.fromTransactions(
+        txs,
+        defaultCurrencyCode: 'USD',
+        defaultCurrencySymbol: '\$',
+      );
+
+      expect(multi.isMultiCurrency, isTrue);
+      expect(multi.entries.length, equals(2));
+      expect(multi.entries[0].currencyCode, equals('USD'));
+      expect(multi.entries[0].summary.netBalanceMinor, equals(5000));
+      expect(multi.entries[1].currencyCode, equals('EUR'));
+      expect(multi.entries[1].summary.netBalanceMinor, equals(-3000));
+    });
   });
 }

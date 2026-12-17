@@ -66,5 +66,28 @@ void main() {
       );
       expect(Validators.validatePhone('+1 555-0199'), isNull);
     });
+
+    test('validates bank name and account number correctly', () {
+      expect(Validators.validateBankName(''), equals('Bank name is required'));
+      expect(
+        Validators.validateBankName('A'),
+        equals('Bank name must be at least 2 characters'),
+      );
+      expect(Validators.validateBankName('Chase Bank'), isNull);
+
+      expect(
+        Validators.validateAccountNumber(''),
+        equals('Account number is required'),
+      );
+      expect(
+        Validators.validateAccountNumber('12'),
+        equals('Account number must be at least 4 characters'),
+      );
+      expect(
+        Validators.validateAccountNumber('1234@5678'),
+        equals('Use letters, numbers, spaces, or hyphens only'),
+      );
+      expect(Validators.validateAccountNumber('ET-1000234567'), isNull);
+    });
   });
 }

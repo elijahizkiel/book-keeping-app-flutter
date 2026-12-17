@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import 'package:bookkeeping_app/app/providers.dart';
 import 'package:bookkeeping_app/app/theme/app_colors.dart';
 import 'package:bookkeeping_app/core/constants/app_strings.dart';
+import 'package:bookkeeping_app/core/errors/failures.dart';
 import 'package:bookkeeping_app/core/formatting/date_formatter.dart';
 import 'package:bookkeeping_app/core/utils/money.dart';
 import 'package:bookkeeping_app/core/utils/validators.dart';
@@ -36,10 +37,15 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
   final _descController = TextEditingController();
   final _amountController = TextEditingController();
   final _notesController = TextEditingController();
+  final _newFriendNameController = TextEditingController();
 
   String? _selectedFriendId;
+  bool _useInlineNewFriend = false;
   TransactionDirection _direction = TransactionDirection.owedToUser;
   String _category = 'Food & Drinks';
+  String _currencyCode = 'USD';
+  String _currencySymbol = '\$';
+  bool _userPickedCurrency = false;
   DateTime _date = DateTime.now();
   bool _isLoading = false;
   bool _isLoadingInitial = false;
@@ -56,6 +62,11 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
     _selectedFriendId = widget.initialFriendId;
     _amountController.addListener(_onFormFieldChanged);
     _descController.addListener(_onFormFieldChanged);
+    _newFriendNameController.addListener(_onFormFieldChanged);
+
+    final prefs = ref.read(preferencesStateProvider);
+    _currencyCode = prefs.currencyCode;
+    _currencySymbol = prefs.currencySymbol;
 
     if (widget.transactionId != null) {
       _isLoadingInitial = true;
@@ -74,15 +85,21 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
       _originalTransaction = null;
       _notFound = false;
       _errorMessage = null;
+      _userPickedCurrency = false;
       if (widget.transactionId != null) {
         _isLoadingInitial = true;
         _loadExistingTransactionOnce();
       } else {
         _isLoadingInitial = false;
         _selectedFriendId = widget.initialFriendId;
+        _useInlineNewFriend = false;
         _descController.clear();
         _amountController.clear();
         _notesController.clear();
+        _newFriendNameController.clear();
+        final prefs = ref.read(preferencesStateProvider);
+        _currencyCode = prefs.currencyCode;
+        _currencySymbol = prefs.currencySymbol;
       }
     }
   }
@@ -123,16 +140,28 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
         return;
       }
 
+      final prefs = ref.read(preferencesStateProvider);
+      final resolvedCode = found.resolveCurrencyCode(prefs.currencyCode);
+      final resolvedSymbol = found.resolveCurrencySymbol(
+        resolvedCode == prefs.currencyCode
+            ? prefs.currencySymbol
+            : AppStrings.currencyForCode(resolvedCode).symbol,
+      );
+
       _originalTransaction = found;
       _descController.text = found.description;
       _amountController.text = (found.amountMinor / 100.0).toStringAsFixed(2);
       _notesController.text = found.notes ?? '';
       _selectedFriendId = found.friendId;
+      _useInlineNewFriend = false;
       _direction = found.direction;
       _category = found.category;
       if (!_categories.contains(_category)) {
         _categories.add(_category);
       }
+      _currencyCode = resolvedCode;
+      _currencySymbol = resolvedSymbol;
+      _userPickedCurrency = true;
       _date = found.date;
 
       setState(() {
@@ -152,17 +181,40 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
   void dispose() {
     _amountController.removeListener(_onFormFieldChanged);
     _descController.removeListener(_onFormFieldChanged);
+    _newFriendNameController.removeListener(_onFormFieldChanged);
     _descController.dispose();
     _amountController.dispose();
     _notesController.dispose();
+    _newFriendNameController.dispose();
     super.dispose();
   }
 
+  String? _validateInlineFriendName(String? value, List<Friend> friends) {
+    final baseError = Validators.validateFriendName(value);
+    if (baseError != null) return baseError;
+
+    final normalized = value!.trim().toLowerCase();
+    for (final existing in friends) {
+      if (existing.normalizedName == normalized) {
+        return 'A friend with this name already exists';
+      }
+    }
+    return null;
+  }
+
   bool _isFormValid(List<Friend> friends) {
-    final hasValidFriend =
-        _selectedFriendId != null &&
-        friends.any((f) => f.id == _selectedFriendId);
-    if (!hasValidFriend) return false;
+    if (_useInlineNewFriend) {
+      if (_validateInlineFriendName(_newFriendNameController.text, friends) !=
+          null) {
+        return false;
+      }
+    } else {
+      final hasValidFriend =
+          _selectedFriendId != null &&
+          friends.any((f) => f.id == _selectedFriendId);
+      if (!hasValidFriend) return false;
+    }
+
     if (Validators.validateAmount(_amountController.text) != null) return false;
     if (Validators.validateDescription(_descController.text) != null) {
       return false;
@@ -219,14 +271,28 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
     if (!_formKey.currentState!.validate()) return;
 
     final friends = ref.read(friendsListProvider).value ?? const <Friend>[];
-    final hasValidFriend =
-        _selectedFriendId != null &&
-        friends.any((f) => f.id == _selectedFriendId);
-    if (!hasValidFriend) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Please select a friend')));
-      return;
+    String? resolvedFriendId = _selectedFriendId;
+
+    if (_useInlineNewFriend) {
+      final inlineError = _validateInlineFriendName(
+        _newFriendNameController.text,
+        friends,
+      );
+      if (inlineError != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(inlineError)));
+        return;
+      }
+    } else {
+      final hasValidFriend =
+          resolvedFriendId != null &&
+          friends.any((f) => f.id == resolvedFriendId);
+      if (!hasValidFriend) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Please select a friend')));
+        return;
+      }
     }
 
     setState(() {
@@ -235,6 +301,16 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
     });
 
     try {
+      if (_useInlineNewFriend) {
+        final newFriend = Friend(
+          id: const Uuid().v4(),
+          name: _newFriendNameController.text.trim(),
+          createdAt: DateTime.now(),
+        );
+        await ref.read(friendsListProvider.notifier).addFriend(newFriend);
+        resolvedFriendId = newFriend.id;
+      }
+
       final money = Money.parse(_amountController.text);
       final trimmedNotes = _notesController.text.trim();
       final notesValue = trimmedNotes.isEmpty ? null : trimmedNotes;
@@ -243,12 +319,14 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
         final existing = _originalTransaction!;
         final updatedTx = Transaction(
           id: existing.id,
-          friendId: _selectedFriendId!,
+          friendId: resolvedFriendId!,
           description: _descController.text.trim(),
           amountMinor: money.minorUnits,
           direction: _direction,
           status: existing.status,
           category: _category,
+          currencyCode: _currencyCode,
+          currencySymbol: _currencySymbol,
           date: _date,
           notes: notesValue,
           createdAt: existing.createdAt,
@@ -261,11 +339,13 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
         final now = DateTime.now();
         final newTx = Transaction(
           id: const Uuid().v4(),
-          friendId: _selectedFriendId!,
+          friendId: resolvedFriendId!,
           description: _descController.text.trim(),
           amountMinor: money.minorUnits,
           direction: _direction,
           category: _category,
+          currencyCode: _currencyCode,
+          currencySymbol: _currencySymbol,
           date: _date,
           notes: notesValue,
           createdAt: now,
@@ -276,6 +356,12 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
 
       if (mounted) {
         _goBack(context);
+      }
+    } on DuplicateFailure catch (e) {
+      if (mounted) {
+        setState(() => _errorMessage = e.message);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
       }
     } catch (e) {
       if (mounted) {
@@ -293,6 +379,20 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
     }
   }
 
+  List<CurrencyOption> _currencyOptions() {
+    final options = List<CurrencyOption>.from(AppStrings.supportedCurrencies);
+    if (!options.any((c) => c.code == _currencyCode)) {
+      options.add(
+        CurrencyOption(
+          code: _currencyCode,
+          symbol: _currencySymbol,
+          label: '$_currencyCode ($_currencySymbol)',
+        ),
+      );
+    }
+    return options;
+  }
+
   @override
   Widget build(BuildContext context) {
     final friendsAsync = ref.watch(friendsListProvider);
@@ -300,6 +400,13 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
         ref.watch(allTransactionsProvider).value ?? const <Transaction>[];
     final prefs = ref.watch(preferencesStateProvider);
     final isEditing = widget.transactionId != null;
+
+    if (!isEditing && !_userPickedCurrency) {
+      _currencyCode = prefs.currencyCode;
+      _currencySymbol = prefs.currencySymbol;
+    }
+
+    final currencyOptions = _currencyOptions();
 
     return Scaffold(
       appBar: AppBar(
@@ -326,6 +433,7 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                 ),
                 data: (friends) {
                   if (!isEditing &&
+                      !_useInlineNewFriend &&
                       widget.initialFriendId == null &&
                       _selectedFriendId == null &&
                       friends.isNotEmpty) {
@@ -429,8 +537,64 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                         ),
                         const SizedBox(height: 20),
 
-                        // Empty-friends Guidance Card or Friend Dropdown + Quick Chips
-                        if (friends.isEmpty)
+                        // Friend Selection Mode Toggle (Listed vs Inline New Friend)
+                        if (friends.isNotEmpty) ...[
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ChoiceChip(
+                                key: const Key('tx_friend_mode_existing'),
+                                avatar: const Icon(
+                                  Icons.people_outline_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('Choose Friend'),
+                                selected: !_useInlineNewFriend,
+                                onSelected: (_) =>
+                                    setState(() => _useInlineNewFriend = false),
+                              ),
+                              ChoiceChip(
+                                key: const Key('tx_friend_mode_new'),
+                                avatar: const Icon(
+                                  Icons.person_add_alt_1_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('New Friend'),
+                                selected: _useInlineNewFriend,
+                                onSelected: (_) =>
+                                    setState(() => _useInlineNewFriend = true),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+
+                        if (_useInlineNewFriend) ...[
+                          TextFormField(
+                            key: const Key('tx_new_friend_name_field'),
+                            controller: _newFriendNameController,
+                            textCapitalization: TextCapitalization.words,
+                            decoration: InputDecoration(
+                              labelText: 'New Friend Name *',
+                              prefixIcon: const Icon(
+                                Icons.person_add_alt_1_rounded,
+                              ),
+                              hintText: 'Enter a distinct friend name',
+                              suffixIcon: friends.isEmpty
+                                  ? IconButton(
+                                      tooltip: 'Back to guidance',
+                                      icon: const Icon(Icons.close_rounded),
+                                      onPressed: () => setState(
+                                        () => _useInlineNewFriend = false,
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                            validator: (val) =>
+                                _validateInlineFriendName(val, friends),
+                          ),
+                        ] else if (friends.isEmpty)
                           AppCard(
                             key: const Key('tx_empty_friends_card'),
                             backgroundColor: AppColors.neutralSurface(context),
@@ -458,19 +622,45 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  'Transactions are linked to a friend. Create your first friend profile to record this expense.',
+                                  'Create a full friend profile or enter a new friend name directly for this transaction.',
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: AppColors.textSecondary(context),
                                   ),
                                 ),
                                 const SizedBox(height: 14),
-                                AppButton(
-                                  key: const Key('tx_add_friend_cta'),
-                                  label: 'Add Friend',
-                                  icon: Icons.person_add_rounded,
-                                  onPressed: () =>
-                                      _navigateToAddFriend(context),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    AppButton(
+                                      key: const Key('tx_add_friend_cta'),
+                                      label: 'Add Friend',
+                                      icon: Icons.person_add_rounded,
+                                      onPressed: () =>
+                                          _navigateToAddFriend(context),
+                                    ),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 48,
+                                        ),
+                                        child: OutlinedButton.icon(
+                                          key: const Key(
+                                            'tx_inline_friend_toggle',
+                                          ),
+                                          onPressed: () => setState(
+                                            () => _useInlineNewFriend = true,
+                                          ),
+                                          icon: const Icon(Icons.edit_outlined),
+                                          label: const Text(
+                                            'Enter Friend Name Directly',
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -527,7 +717,43 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                         ],
                         const SizedBox(height: 16),
 
-                        // Amount Field (currency-aware)
+                        // Transaction-Specific Currency Selector
+                        DropdownButtonFormField<String>(
+                          key: const Key('tx_currency_dropdown'),
+                          value: _currencyCode,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Currency',
+                            prefixIcon: Icon(Icons.currency_exchange_rounded),
+                          ),
+                          items: currencyOptions
+                              .map(
+                                (c) => DropdownMenuItem(
+                                  value: c.code,
+                                  child: Text(
+                                    c.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val == null) return;
+                            final match = currencyOptions.firstWhere(
+                              (c) => c.code == val,
+                              orElse: () => currencyOptions.first,
+                            );
+                            setState(() {
+                              _currencyCode = match.code;
+                              _currencySymbol = match.symbol;
+                              _userPickedCurrency = true;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Amount Field (reflects chosen transaction currency symbol)
                         TextFormField(
                           key: const Key('tx_amount_field'),
                           controller: _amountController,
@@ -535,9 +761,21 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                             decimal: true,
                           ),
                           decoration: InputDecoration(
-                            labelText: 'Amount (${prefs.currencySymbol})',
-                            prefixText: '${prefs.currencySymbol} ',
-                            prefixIcon: const Icon(Icons.payments_outlined),
+                            labelText: 'Amount ($_currencySymbol)',
+                            prefixText: '$_currencySymbol ',
+                            prefixIcon: SizedBox(
+                              width: 48,
+                              child: Center(
+                                child: Text(
+                                  _currencySymbol,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
                             hintText: '0.00',
                           ),
                           validator: Validators.validateAmount,
@@ -558,7 +796,7 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                         ),
                         const SizedBox(height: 16),
 
-                        // Category Field
+                        // Category Field (icon changes dynamically with category)
                         DropdownButtonFormField<String>(
                           key: const Key('tx_category_dropdown'),
                           value: _category,
@@ -567,16 +805,48 @@ class _AddTransactionViewState extends ConsumerState<AddTransactionView> {
                             labelText: 'Category',
                             prefixIcon: Icon(
                               TransactionCategoryUtils.iconFor(_category),
+                              color: TransactionCategoryUtils.colorFor(
+                                _category,
+                                context,
+                              ),
                             ),
                           ),
-                          items: _categories
+                          selectedItemBuilder: (context) => _categories
                               .map(
-                                (c) => DropdownMenuItem(
-                                  value: c,
+                                (c) => Align(
+                                  alignment: Alignment.centerLeft,
                                   child: Text(
                                     c,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          items: _categories
+                              .map(
+                                (c) => DropdownMenuItem(
+                                  value: c,
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        TransactionCategoryUtils.iconFor(c),
+                                        size: 20,
+                                        color:
+                                            TransactionCategoryUtils.colorFor(
+                                              c,
+                                              context,
+                                            ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          c,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               )

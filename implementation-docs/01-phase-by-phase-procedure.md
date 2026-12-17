@@ -148,6 +148,25 @@ Before creating Phase 1 branches off `development`:
 
 ## Phase 6: Implementation Documentation, Final Verification & Release (`phase-6/implementation-docs-release`)
 
+- **Squash Commit**: `055ea40` (`docs(phase-6): add implementation-docs and JS-safe Money.parse bound`)
+
 1. **Documentation Suite**: Authored `implementation-docs/` (`README.md`, `01-phase-by-phase-procedure.md`, `02-bug-fixes-and-design-alignment.md`, `03-git-workflow-and-verification.md`) and cross-linked from `docs/index.md`.
 2. **Final Verification Gates**: Re-run `dart format --output=none --set-exit-if-changed lib test integration_test`, `flutter analyze`, `flutter test`, `flutter test -d flutter-tester integration_test`, and `flutter build web --release`.
 3. **Git Squash & GitHub Delivery**: Squash-merge `phase-6/implementation-docs-release` onto `development`, merge `development` into `master`, push `development` and `master` to `origin`, and confirm a clean working tree.
+
+---
+
+## Phase 7: MVP Feature Enhancements (`phase-7/mvp-enhancements`)
+
+1. **Independent Balance Visibility Toggles (`BalanceCard`, `DashboardView`, `UserPreferences`, `LocalPreferencesRepository`)**:
+   - Added independent hide/show eye `IconButton` toggles (`>= 48 dp` targets, masked `••••••` text and privacy-safe semantics) on **Total Net Balance**, **Owed to you (Credit)**, and **You owe (Debt)**, persisted in `UserPreferences` (`hideDebtBalance` defaults to `true` until toggled to show).
+2. **Multi-Currency Per-Transaction Tracking & Separate Aggregation (`Transaction`, `MultiCurrencyBalanceSummary`, `AddTransactionView`, `TransactionsView`, `DataExportService`)**:
+   - Added transaction-specific `currencyCode` and `currencySymbol` to `Transaction` & `TransactionModel`, a currency selector on `AddTransactionView` (defaulting to Settings' default currency) that dynamically updates the Amount field label, prefix, and currency symbol badge, a `Currency` column in CSV export, and separate per-currency summary displays across Dashboard, Transactions footer, Friends, and Friend Detail.
+3. **Inline Distinct Friend Creation (`AddTransactionView`)**:
+   - Added `"Choose Friend"` / `"New Friend"` mode toggle (plus `"Enter Friend Name Directly"` option when no friends exist) enforcing strict distinct `normalizedName` checks and creating the new `Friend` atomically on save.
+4. **Dynamic Category Icons (`TransactionCategoryUtils`, `AddTransactionView`, `DashboardView`, `FriendDetailView`, `TransactionsView`)**:
+   - Assigned distinct `IconData` and color accents per category, displayed icons inside `AddTransactionView` category dropdown items and prefix, and unified Dashboard and Friend Detail to use `TransactionCategoryUtils.iconFor`.
+5. **Multiple Bank Accounts & Settlement Copy (`BankAccount`, `BankAccountsEditor`, `BankAccountsCard`, `AddFriendView`, `FriendDetailView`, `TransactionDetailView`, `DashboardView`)**:
+   - Added optional multi-entry `(Bank Name, Account Number)` support on `Friend` with Add/Remove controls in `AddFriendView` and one-tap Copy cards/chips in `FriendDetailView` (including `Settle All` dialog), owed `TransactionDetailView`, and `DashboardView` Settle Up sheet.
+6. **User Profile Settings (`ProfileSettingsView`, `SettingsView`, `/settings/profile`)**:
+   - Added `ProfileSettingsView` supporting Display Name, Email, Phone, and personal Bank Accounts (`BankAccountsEditor`), wired from `SettingsView` while retaining quick Display Name edit and Default Currency settings.

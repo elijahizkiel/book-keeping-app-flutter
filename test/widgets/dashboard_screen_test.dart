@@ -26,7 +26,7 @@ class _FailingTransactionsRepository extends InMemoryTransactionsRepository {
 
 void main() {
   testWidgets(
-    'DashboardView displays net balance, summary cards, and quick actions',
+    'DashboardView displays net balance, summary cards, independent eye toggles, and quick actions',
     (tester) async {
       final friendsRepo = InMemoryFriendsRepository(
         initial: SampleData.friends,
@@ -54,11 +54,37 @@ void main() {
       expect(find.text('Total Net Balance'), findsOneWidget);
       expect(find.text('+\$15.00'), findsOneWidget);
 
-      // Verify Summary Cards
+      // Verify Summary Cards: Credit visible, You owe masked by default until toggled
       expect(find.text('Owed to you'), findsOneWidget);
       expect(find.text('\$50.00'), findsOneWidget);
       expect(find.text('You owe'), findsOneWidget);
+      expect(find.text('\$35.00'), findsNothing);
+      expect(find.text(BalanceCard.hiddenMask), findsOneWidget);
+
+      // Toggle You owe visibility on -> $35.00 appears
+      await tester.tap(
+        find.byKey(const Key('dashboard_toggle_debt_visibility')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('\$35.00'), findsOneWidget);
+      expect((await fakePrefs.getPreferences()).hideDebtBalance, isFalse);
+
+      // Toggle Credit & Net Balance off independently
+      await tester.tap(
+        find.byKey(const Key('dashboard_toggle_credit_visibility')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('\$50.00'), findsNothing);
+      expect(find.text('+\$15.00'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const Key('dashboard_toggle_net_visibility')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('+\$15.00'), findsNothing);
+      expect(find.text(BalanceCard.hiddenMask), findsNWidgets(2));
+      expect((await fakePrefs.getPreferences()).hideNetBalance, isTrue);
+      expect((await fakePrefs.getPreferences()).hideCreditBalance, isTrue);
 
       // Verify Quick Actions
       expect(find.text('Add Expense'), findsOneWidget);
@@ -83,7 +109,9 @@ void main() {
       final txRepo = InMemoryTransactionsRepository(
         initial: SampleData.transactions,
       );
-      final fakePrefs = FakePreferencesRepository();
+      final fakePrefs = FakePreferencesRepository(
+        const UserPreferences(hideDebtBalance: false),
+      );
 
       final container = ProviderContainer(
         overrides: [
@@ -182,7 +210,7 @@ void main() {
   );
 
   testWidgets(
-    'DashboardView handles empty, error, non-USD currency, dark theme, and 320dp width',
+    'DashboardView displays multiple currencies separately and handles empty/error/320dp',
     (tester) async {
       tester.view.physicalSize = const Size(320, 700);
       tester.view.devicePixelRatio = 1.0;
@@ -191,13 +219,30 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      final friendsRepo = InMemoryFriendsRepository(initial: []);
-      final emptyTxRepo = InMemoryTransactionsRepository(initial: []);
+      final friendsRepo = InMemoryFriendsRepository(
+        initial: SampleData.friends,
+      );
+      final multiTxRepo = InMemoryTransactionsRepository(
+        initial: [
+          ...SampleData.transactions,
+          Transaction(
+            id: 'eur1',
+            friendId: 'f1',
+            description: 'Euro Train',
+            amountMinor: 2500,
+            direction: TransactionDirection.owedToUser,
+            currencyCode: 'EUR',
+            currencySymbol: '€',
+            date: DateTime.now(),
+            createdAt: DateTime.now(),
+          ),
+        ],
+      );
       final fakePrefs = FakePreferencesRepository(
         const UserPreferences(
           userName: 'Sam',
-          currencyCode: 'EUR',
-          currencySymbol: '€',
+          currencyCode: 'USD',
+          currencySymbol: '\$',
           themePreference: AppThemePreference.dark,
         ),
       );
@@ -206,7 +251,7 @@ void main() {
         ProviderScope(
           overrides: [
             friendsRepositoryProvider.overrideWithValue(friendsRepo),
-            transactionsRepositoryProvider.overrideWithValue(emptyTxRepo),
+            transactionsRepositoryProvider.overrideWithValue(multiTxRepo),
             preferencesRepositoryProvider.overrideWithValue(fakePrefs),
           ],
           child: MaterialApp(
@@ -219,11 +264,31 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(tester.takeException(), isNull);
       expect(find.text('Hello, Sam'), findsOneWidget);
-      expect(find.text('€0.00'), findsWidgets);
+      expect(find.text('EUR: +€25.00'), findsOneWidget);
+      expect(find.text('EUR: €25.00'), findsOneWidget);
+
+      // Empty state
+      final emptyTxRepo = InMemoryTransactionsRepository(initial: []);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(emptyTxRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const DashboardView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('\$0.00'), findsWidgets);
       expect(find.text('No Transactions Yet'), findsOneWidget);
 
-      // Verify error state with retry
+      // Error state
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -244,4 +309,46 @@ void main() {
       expect(find.text('Try Again'), findsOneWidget);
     },
   );
+
+  testWidgets('DashboardView renders cleanly at 320x640 with 1.6x text scale', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final friendsRepo = InMemoryFriendsRepository(initial: SampleData.friends);
+    final txRepo = InMemoryTransactionsRepository(
+      initial: SampleData.transactions,
+    );
+    final fakePrefs = FakePreferencesRepository();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          friendsRepositoryProvider.overrideWithValue(friendsRepo),
+          transactionsRepositoryProvider.overrideWithValue(txRepo),
+          preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: ThemeMode.dark,
+          builder: (context, child) {
+            final base = MediaQuery.of(context);
+            return MediaQuery(
+              data: base.copyWith(textScaler: const TextScaler.linear(1.6)),
+              child: child!,
+            );
+          },
+          home: const DashboardView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

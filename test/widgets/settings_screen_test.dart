@@ -10,6 +10,7 @@ import 'package:bookkeeping_app/data/repositories/in_memory_friends_repository.d
 import 'package:bookkeeping_app/data/repositories/in_memory_transactions_repository.dart';
 import 'package:bookkeeping_app/domain/entities/user_preferences.dart';
 import 'package:bookkeeping_app/domain/services/export_writer.dart';
+import 'package:bookkeeping_app/features/settings/profile_settings_view.dart';
 import 'package:bookkeeping_app/features/settings/settings_view.dart';
 
 import '../fixtures/sample_data.dart';
@@ -374,6 +375,91 @@ void main() {
         isFalse,
       );
       expect(find.text('Onboarding Destination'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'SettingsView opens User Profile screen and saves email, phone, and multiple bank accounts',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final fakePrefs = FakePreferencesRepository(
+        const UserPreferences(hasCompletedOnboarding: true, userName: 'Alex'),
+      );
+
+      final router = GoRouter(
+        initialLocation: '/settings',
+        routes: [
+          GoRoute(path: '/settings', builder: (_, _) => const SettingsView()),
+          GoRoute(
+            path: '/settings/profile',
+            builder: (_, _) => const ProfileSettingsView(),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('settings_profile_tile')));
+      await tester.pumpAndSettle();
+      expect(find.text('User Profile'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('profile_name_field')),
+        'Alex Mercer',
+      );
+      await tester.enterText(
+        find.byKey(const Key('profile_email_field')),
+        'alex.mercer@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const Key('profile_phone_field')),
+        '+1 555-2200',
+      );
+
+      await tester.ensureVisible(
+        find.byKey(const Key('add_bank_account_button')),
+      );
+      await tester.tap(find.byKey(const Key('add_bank_account_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('bank_name_field_0')),
+        'Chase',
+      );
+      await tester.enterText(
+        find.byKey(const Key('account_number_field_0')),
+        '987654321',
+      );
+
+      await tester.ensureVisible(find.byKey(const Key('profile_save_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('profile_save_button')));
+      await tester.pumpAndSettle();
+
+      final saved = await fakePrefs.getPreferences();
+      expect(saved.userName, equals('Alex Mercer'));
+      expect(saved.userEmail, equals('alex.mercer@example.com'));
+      expect(saved.userPhone, equals('+1 555-2200'));
+      expect(saved.userBankAccounts, hasLength(1));
+      expect(saved.userBankAccounts.first.bankName, equals('Chase'));
+      expect(saved.userBankAccounts.first.accountNumber, equals('987654321'));
     },
   );
 }

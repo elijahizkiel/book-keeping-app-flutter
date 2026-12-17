@@ -7,6 +7,7 @@ import 'package:bookkeeping_app/data/repositories/in_memory_transactions_reposit
 import 'package:bookkeeping_app/data/services/data_export_service.dart';
 import 'package:bookkeeping_app/data/services/export_writer_factory.dart';
 import 'package:bookkeeping_app/domain/entities/balance_summary.dart';
+import 'package:bookkeeping_app/domain/entities/bank_account.dart';
 import 'package:bookkeeping_app/domain/entities/filter_criteria.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
@@ -166,6 +167,44 @@ class PreferencesNotifier extends Notifier<UserPreferences> {
     }
   }
 
+  Future<void> updateUserProfile({
+    required String userName,
+    String? email,
+    String? phone,
+    List<BankAccount> bankAccounts = const [],
+  }) async {
+    _mutationEpoch++;
+    final trimmedName = userName.trim().isEmpty ? 'User' : userName.trim();
+    final trimmedEmail = email?.trim();
+    final trimmedPhone = phone?.trim();
+    final normalizedEmail = (trimmedEmail == null || trimmedEmail.isEmpty)
+        ? null
+        : trimmedEmail;
+    final normalizedPhone = (trimmedPhone == null || trimmedPhone.isEmpty)
+        ? null
+        : trimmedPhone;
+    final immutableAccounts = List<BankAccount>.unmodifiable(bankAccounts);
+
+    final repo = ref.read(preferencesRepositoryProvider);
+    await repo.setUserProfile(
+      userName: trimmedName,
+      email: normalizedEmail,
+      phone: normalizedPhone,
+      bankAccounts: immutableAccounts,
+    );
+    state = state.copyWith(
+      userName: trimmedName,
+      userEmail: normalizedEmail,
+      clearUserEmail: normalizedEmail == null,
+      userPhone: normalizedPhone,
+      clearUserPhone: normalizedPhone == null,
+      userBankAccounts: immutableAccounts,
+    );
+    if (ref.mounted) {
+      ref.read(preferencesReadyProvider.notifier).setReady(true);
+    }
+  }
+
   Future<void> setDateFormat(AppDateFormatPreference format) async {
     _mutationEpoch++;
     final repo = ref.read(preferencesRepositoryProvider);
@@ -191,6 +230,39 @@ class PreferencesNotifier extends Notifier<UserPreferences> {
     final repo = ref.read(preferencesRepositoryProvider);
     await repo.setStoragePermissionAcknowledged(acknowledged);
     state = state.copyWith(localStoragePermissionAcknowledged: acknowledged);
+    if (ref.mounted) {
+      ref.read(preferencesReadyProvider.notifier).setReady(true);
+    }
+  }
+
+  Future<void> toggleNetBalanceVisibility() async {
+    _mutationEpoch++;
+    final next = !state.hideNetBalance;
+    final repo = ref.read(preferencesRepositoryProvider);
+    await repo.setBalanceVisibility(hideNetBalance: next);
+    state = state.copyWith(hideNetBalance: next);
+    if (ref.mounted) {
+      ref.read(preferencesReadyProvider.notifier).setReady(true);
+    }
+  }
+
+  Future<void> toggleCreditBalanceVisibility() async {
+    _mutationEpoch++;
+    final next = !state.hideCreditBalance;
+    final repo = ref.read(preferencesRepositoryProvider);
+    await repo.setBalanceVisibility(hideCreditBalance: next);
+    state = state.copyWith(hideCreditBalance: next);
+    if (ref.mounted) {
+      ref.read(preferencesReadyProvider.notifier).setReady(true);
+    }
+  }
+
+  Future<void> toggleDebtBalanceVisibility() async {
+    _mutationEpoch++;
+    final next = !state.hideDebtBalance;
+    final repo = ref.read(preferencesRepositoryProvider);
+    await repo.setBalanceVisibility(hideDebtBalance: next);
+    state = state.copyWith(hideDebtBalance: next);
     if (ref.mounted) {
       ref.read(preferencesReadyProvider.notifier).setReady(true);
     }
@@ -410,6 +482,29 @@ final balanceSummaryProvider = Provider<BalanceSummary>((ref) {
   );
 });
 
+// Multi-Currency Balance Summary Provider (Grouped separately per currency)
+final multiCurrencyBalanceSummaryProvider =
+    Provider<MultiCurrencyBalanceSummary>((ref) {
+      final transactionsAsync = ref.watch(allTransactionsProvider);
+      final prefs = ref.watch(preferencesStateProvider);
+      return transactionsAsync.maybeWhen(
+        data: (txs) => MultiCurrencyBalanceSummary.fromTransactions(
+          txs,
+          defaultCurrencyCode: prefs.currencyCode,
+          defaultCurrencySymbol: prefs.currencySymbol,
+        ),
+        orElse: () => MultiCurrencyBalanceSummary(
+          entries: [
+            CurrencyBalanceEntry(
+              currencyCode: prefs.currencyCode,
+              currencySymbol: prefs.currencySymbol,
+              summary: BalanceSummary.zero,
+            ),
+          ],
+        ),
+      );
+    });
+
 // Per-Friend Balance Provider (Calculated strictly from unfiltered pending transactions)
 final friendBalanceProvider = Provider.family<BalanceSummary, String>((
   ref,
@@ -424,3 +519,29 @@ final friendBalanceProvider = Provider.family<BalanceSummary, String>((
     orElse: () => BalanceSummary.zero,
   );
 });
+
+// Per-Friend Multi-Currency Balance Provider
+final multiCurrencyFriendBalanceProvider =
+    Provider.family<MultiCurrencyBalanceSummary, String>((ref, friendId) {
+      final transactionsAsync = ref.watch(allTransactionsProvider);
+      final prefs = ref.watch(preferencesStateProvider);
+      return transactionsAsync.maybeWhen(
+        data: (txs) {
+          final friendTxs = txs.where((t) => t.friendId == friendId);
+          return MultiCurrencyBalanceSummary.fromTransactions(
+            friendTxs,
+            defaultCurrencyCode: prefs.currencyCode,
+            defaultCurrencySymbol: prefs.currencySymbol,
+          );
+        },
+        orElse: () => MultiCurrencyBalanceSummary(
+          entries: [
+            CurrencyBalanceEntry(
+              currencyCode: prefs.currencyCode,
+              currencySymbol: prefs.currencySymbol,
+              summary: BalanceSummary.zero,
+            ),
+          ],
+        ),
+      );
+    });

@@ -1,9 +1,13 @@
+import 'package:flutter/foundation.dart';
+import 'package:bookkeeping_app/domain/entities/bank_account.dart';
+
 class Friend {
   final String id;
   final String name;
   final String? email;
   final String? phone;
   final String? avatarUrl;
+  final List<BankAccount> bankAccounts;
   final DateTime createdAt;
 
   const Friend({
@@ -12,6 +16,7 @@ class Friend {
     this.email,
     this.phone,
     this.avatarUrl,
+    this.bankAccounts = const [],
     required this.createdAt,
   });
 
@@ -41,6 +46,7 @@ class Friend {
     String? email,
     String? phone,
     String? avatarUrl,
+    List<BankAccount>? bankAccounts,
     DateTime? createdAt,
   }) {
     return Friend(
@@ -49,6 +55,7 @@ class Friend {
       email: email ?? this.email,
       phone: phone ?? this.phone,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      bankAccounts: bankAccounts ?? this.bankAccounts,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -62,7 +69,8 @@ class Friend {
           name == other.name &&
           email == other.email &&
           phone == other.phone &&
-          avatarUrl == other.avatarUrl;
+          avatarUrl == other.avatarUrl &&
+          listEquals(bankAccounts, other.bankAccounts);
 
   @override
   int get hashCode =>
@@ -70,5 +78,6 @@ class Friend {
       name.hashCode ^
       email.hashCode ^
       phone.hashCode ^
-      avatarUrl.hashCode;
+      avatarUrl.hashCode ^
+      Object.hashAll(bankAccounts);
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:bookkeeping_app/app/providers.dart';
@@ -17,6 +18,7 @@ import 'package:bookkeeping_app/domain/entities/balance_summary.dart';
 import 'package:bookkeeping_app/domain/entities/filter_criteria.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
 import 'package:bookkeeping_app/domain/entities/transaction.dart';
+import 'package:bookkeeping_app/features/transactions/widgets/transaction_category_utils.dart';
 
 class DashboardView extends ConsumerStatefulWidget {
   const DashboardView({super.key});
@@ -49,38 +51,21 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
     ]);
   }
 
-  IconData _categoryIcon(String category) {
-    switch (category.toLowerCase()) {
-      case 'food':
-      case 'food & drinks':
-        return Icons.restaurant_outlined;
-      case 'shopping':
-        return Icons.shopping_bag_outlined;
-      case 'entertainment':
-        return Icons.movie_outlined;
-      case 'travel':
-        return Icons.directions_car_outlined;
-      case 'groceries':
-        return Icons.local_grocery_store_outlined;
-      case 'bills & utilities':
-        return Icons.receipt_outlined;
-      default:
-        return Icons.receipt_long_outlined;
-    }
-  }
-
   Future<void> _openSettleUpSheet(BuildContext context) async {
     final friends = ref.read(friendsListProvider).value ?? const <Friend>[];
     final allTxs =
         ref.read(allTransactionsProvider).value ?? const <Transaction>[];
     final prefs = ref.read(preferencesStateProvider);
 
-    final unsettledFriends = <({Friend friend, BalanceSummary summary})>[];
+    final unsettledFriends =
+        <({Friend friend, MultiCurrencyBalanceSummary summary})>[];
     for (final friend in friends) {
-      final summary = BalanceSummary.fromTransactions(
+      final summary = MultiCurrencyBalanceSummary.fromTransactions(
         allTxs.where((tx) => tx.friendId == friend.id),
+        defaultCurrencyCode: prefs.currencyCode,
+        defaultCurrencySymbol: prefs.currencySymbol,
       );
-      if (!summary.isZero) {
+      if (!summary.isAllZero) {
         unsettledFriends.add((friend: friend, summary: summary));
       }
     }
@@ -128,26 +113,39 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                   )
                 else
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 320),
+                    constraints: const BoxConstraints(maxHeight: 360),
                     child: ListView.separated(
                       shrinkWrap: true,
                       itemCount: unsettledFriends.length,
                       separatorBuilder: (_, _) => const Divider(height: 1),
                       itemBuilder: (itemContext, index) {
                         final entry = unsettledFriends[index];
-                        final net = entry.summary.netBalanceMinor;
+                        final nonZeroEntries = entry.summary.entries
+                            .where((e) => !e.summary.isZero)
+                            .toList();
+                        final primary = nonZeroEntries.first;
+                        final net = primary.summary.netBalanceMinor;
                         final isDebt = net < 0;
+                        final hasAnyDebt = nonZeroEntries.any(
+                          (e) => e.summary.isNegative,
+                        );
                         final fgColor = isDebt
                             ? AppColors.debtForeground(itemContext)
                             : AppColors.creditForeground(itemContext);
-                        final formatted = MoneyFormatter.format(
-                          net.abs(),
-                          currencyCode: prefs.currencyCode,
-                          symbol: prefs.currencySymbol,
-                        );
-                        final directionLabel = isDebt
-                            ? '${AppStrings.youOwe} $formatted'
-                            : '${AppStrings.owedToYou} $formatted';
+                        final directionLabel = nonZeroEntries
+                            .map((currEntry) {
+                              final cNet = currEntry.summary.netBalanceMinor;
+                              final cIsDebt = cNet < 0;
+                              final formatted = MoneyFormatter.format(
+                                cNet.abs(),
+                                currencyCode: currEntry.currencyCode,
+                                symbol: currEntry.currencySymbol,
+                              );
+                              return cIsDebt
+                                  ? '${AppStrings.youOwe} $formatted'
+                                  : '${AppStrings.owedToYou} $formatted';
+                            })
+                            .join(' • ');
 
                         return ListTile(
                           contentPadding: const EdgeInsets.symmetric(
@@ -166,13 +164,58 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                               color: AppColors.textPrimary(itemContext),
                             ),
                           ),
-                          subtitle: Text(
-                            directionLabel,
-                            style: TextStyle(
-                              color: fgColor,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 13,
-                            ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                directionLabel,
+                                style: TextStyle(
+                                  color: fgColor,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              if (hasAnyDebt &&
+                                  entry.friend.bankAccounts.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: entry.friend.bankAccounts.map((
+                                    account,
+                                  ) {
+                                    return ActionChip(
+                                      avatar: const Icon(
+                                        Icons.copy_rounded,
+                                        size: 14,
+                                      ),
+                                      label: Text(
+                                        '${account.bankName}: ${account.accountNumber}',
+                                        style: const TextStyle(fontSize: 11),
+                                      ),
+                                      onPressed: () async {
+                                        await Clipboard.setData(
+                                          ClipboardData(
+                                            text: account.accountNumber,
+                                          ),
+                                        );
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                'Copied ${account.bankName} account number',
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ],
                           ),
                           trailing: FilledButton.tonal(
                             onPressed: () async {
@@ -230,10 +273,35 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
 
   @override
   Widget build(BuildContext context) {
-    final balance = ref.watch(balanceSummaryProvider);
+    final multiBalance = ref.watch(multiCurrencyBalanceSummaryProvider);
     final transactionsAsync = ref.watch(allTransactionsProvider);
     final friendsAsync = ref.watch(friendsListProvider);
     final prefs = ref.watch(preferencesStateProvider);
+    final prefsNotifier = ref.read(preferencesStateProvider.notifier);
+
+    final primaryEntry = multiBalance.primary;
+    final extraEntries = multiBalance.entries.skip(1).toList();
+
+    final extraNetLines = extraEntries
+        .map(
+          (e) =>
+              '${e.currencyCode}: ${MoneyFormatter.format(e.summary.netBalanceMinor, currencyCode: e.currencyCode, symbol: e.currencySymbol, showSign: true)}',
+        )
+        .toList();
+    final extraCreditLines = extraEntries
+        .where((e) => e.summary.owedToUserMinor > 0)
+        .map(
+          (e) =>
+              '${e.currencyCode}: ${MoneyFormatter.format(e.summary.owedToUserMinor, currencyCode: e.currencyCode, symbol: e.currencySymbol)}',
+        )
+        .toList();
+    final extraDebtLines = extraEntries
+        .where((e) => e.summary.owedByUserMinor > 0)
+        .map(
+          (e) =>
+              '${e.currencyCode}: ${MoneyFormatter.format(e.summary.owedByUserMinor, currencyCode: e.currencyCode, symbol: e.currencySymbol)}',
+        )
+        .toList();
 
     final friendsById = friendsAsync.maybeWhen(
       data: (list) => {for (final f in list) f.id: f},
@@ -303,26 +371,38 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
               const SizedBox(height: 10),
             ],
 
-            // Net Balance Hero Card
+            // Net Balance Hero Card (with independent hide/show toggle)
             BalanceCard.hero(
-              amountMinor: balance.netBalanceMinor,
-              currencyCode: prefs.currencyCode,
-              currencySymbol: prefs.currencySymbol,
+              amountMinor: primaryEntry.summary.netBalanceMinor,
+              currencyCode: primaryEntry.currencyCode,
+              currencySymbol: primaryEntry.currencySymbol,
               title: AppStrings.totalNetBalance,
+              isAmountHidden: prefs.hideNetBalance,
+              visibilityButtonKey: const Key('dashboard_toggle_net_visibility'),
+              onToggleVisibility: () =>
+                  prefsNotifier.toggleNetBalanceVisibility(),
+              extraCurrencyLines: extraNetLines,
               onTap: () => _navigate(context, '/transactions', isTab: true),
             ),
             const SizedBox(height: 14),
 
-            // Owed to you & You owe Breakdown Cards
+            // Owed to you & You owe Breakdown Cards (each independently toggleable)
             Row(
               children: [
                 Expanded(
                   child: BalanceCard.metric(
                     title: AppStrings.owedToYou,
-                    amountMinor: balance.owedToUserMinor,
+                    amountMinor: primaryEntry.summary.owedToUserMinor,
                     isDebt: false,
-                    currencyCode: prefs.currencyCode,
-                    currencySymbol: prefs.currencySymbol,
+                    currencyCode: primaryEntry.currencyCode,
+                    currencySymbol: primaryEntry.currencySymbol,
+                    isAmountHidden: prefs.hideCreditBalance,
+                    visibilityButtonKey: const Key(
+                      'dashboard_toggle_credit_visibility',
+                    ),
+                    onToggleVisibility: () =>
+                        prefsNotifier.toggleCreditBalanceVisibility(),
+                    extraCurrencyLines: extraCreditLines,
                     onTap: () =>
                         _navigate(context, '/transactions', isTab: true),
                   ),
@@ -331,10 +411,17 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                 Expanded(
                   child: BalanceCard.metric(
                     title: AppStrings.youOwe,
-                    amountMinor: balance.owedByUserMinor,
+                    amountMinor: primaryEntry.summary.owedByUserMinor,
                     isDebt: true,
-                    currencyCode: prefs.currencyCode,
-                    currencySymbol: prefs.currencySymbol,
+                    currencyCode: primaryEntry.currencyCode,
+                    currencySymbol: primaryEntry.currencySymbol,
+                    isAmountHidden: prefs.hideDebtBalance,
+                    visibilityButtonKey: const Key(
+                      'dashboard_toggle_debt_visibility',
+                    ),
+                    onToggleVisibility: () =>
+                        prefsNotifier.toggleDebtBalanceVisibility(),
+                    extraCurrencyLines: extraDebtLines,
                     onTap: () =>
                         _navigate(context, '/transactions', isTab: true),
                   ),
@@ -396,30 +483,69 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                     color: AppColors.textPrimary(context),
                   ),
                 ),
-                DropdownButton<DateRangeFilter>(
-                  key: const Key('dashboard_date_filter_dropdown'),
-                  value: _dateRangeFilter,
-                  underline: const SizedBox(),
-                  borderRadius: BorderRadius.circular(12),
-                  items: const [
-                    DropdownMenuItem(
-                      value: DateRangeFilter.allTime,
-                      child: Text('All Time'),
-                    ),
-                    DropdownMenuItem(
-                      value: DateRangeFilter.thisMonth,
-                      child: Text('This Month'),
-                    ),
-                    DropdownMenuItem(
-                      value: DateRangeFilter.last30Days,
-                      child: Text('Last 30 Days'),
-                    ),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _dateRangeFilter = val);
-                    }
-                  },
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: DropdownButton<DateRangeFilter>(
+                    key: const Key('dashboard_date_filter_dropdown'),
+                    value: _dateRangeFilter,
+                    isExpanded: true,
+                    underline: const SizedBox(),
+                    borderRadius: BorderRadius.circular(12),
+                    selectedItemBuilder: (context) => const [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('All Time'),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('This Month'),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text('Last 30 Days'),
+                        ),
+                      ),
+                    ],
+                    items: const [
+                      DropdownMenuItem(
+                        value: DateRangeFilter.allTime,
+                        child: Text(
+                          'All Time',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: DateRangeFilter.thisMonth,
+                        child: Text(
+                          'This Month',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: DateRangeFilter.last30Days,
+                        child: Text(
+                          'Last 30 Days',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _dateRangeFilter = val);
+                      }
+                    },
+                  ),
                 ),
                 TextButton(
                   onPressed: () =>
@@ -486,6 +612,14 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                         : (tx.isDebt
                               ? 'You owe $friendName'
                               : '$friendName owes you');
+                    final txCurrencyCode = tx.resolveCurrencyCode(
+                      prefs.currencyCode,
+                    );
+                    final txCurrencySymbol = tx.resolveCurrencySymbol(
+                      txCurrencyCode == prefs.currencyCode
+                          ? prefs.currencySymbol
+                          : AppStrings.currencyForCode(txCurrencyCode).symbol,
+                    );
 
                     return ActivityTile(
                       title: activityTitle,
@@ -494,13 +628,15 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
                       amountMinor: tx.amountMinor,
                       isDebt: tx.isDebt,
                       isSettled: tx.isSettled,
-                      categoryIcon: _categoryIcon(tx.category),
+                      categoryIcon: TransactionCategoryUtils.iconFor(
+                        tx.category,
+                      ),
                       dateLabel: DateFormatter.formatRelative(
                         tx.date,
                         format: prefs.dateFormatPreference,
                       ),
-                      currencyCode: prefs.currencyCode,
-                      currencySymbol: prefs.currencySymbol,
+                      currencyCode: txCurrencyCode,
+                      currencySymbol: txCurrencySymbol,
                       useCompactPill: false,
                       onTap: () =>
                           _navigate(context, '/transactions/detail/${tx.id}'),

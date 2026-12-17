@@ -10,6 +10,7 @@ import 'package:bookkeeping_app/core/utils/validators.dart';
 import 'package:bookkeeping_app/core/widgets/app_button.dart';
 import 'package:bookkeeping_app/core/widgets/app_card.dart';
 import 'package:bookkeeping_app/core/widgets/avatar_badge.dart';
+import 'package:bookkeeping_app/core/widgets/bank_accounts_section.dart';
 import 'package:bookkeeping_app/core/widgets/empty_state_view.dart';
 import 'package:bookkeeping_app/core/widgets/loading_state.dart';
 import 'package:bookkeeping_app/domain/entities/friend.dart';
@@ -28,6 +29,7 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
+  final List<BankAccountControllers> _bankAccountControllers = [];
 
   String? _effectiveFriendId;
   bool _hasResolvedRouteId = false;
@@ -72,6 +74,15 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
     }
   }
 
+  void _clearBankControllers() {
+    for (final entry in _bankAccountControllers) {
+      entry.bankNameController.removeListener(_onFormChanged);
+      entry.accountNumberController.removeListener(_onFormChanged);
+      entry.dispose();
+    }
+    _bankAccountControllers.clear();
+  }
+
   @override
   void didUpdateWidget(covariant AddFriendView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -89,6 +100,7 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
         _nameController.clear();
         _emailController.clear();
         _phoneController.clear();
+        _clearBankControllers();
       }
     }
   }
@@ -101,6 +113,21 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
         }
       });
     }
+  }
+
+  void _addBankAccount() {
+    final entry = BankAccountControllers();
+    entry.bankNameController.addListener(_onFormChanged);
+    entry.accountNumberController.addListener(_onFormChanged);
+    setState(() => _bankAccountControllers.add(entry));
+  }
+
+  void _removeBankAccount(int index) {
+    final removed = _bankAccountControllers.removeAt(index);
+    removed.bankNameController.removeListener(_onFormChanged);
+    removed.accountNumberController.removeListener(_onFormChanged);
+    removed.dispose();
+    setState(() {});
   }
 
   Future<void> _loadExistingFriendOnce(String targetId) async {
@@ -134,6 +161,13 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
       _nameController.text = found.name;
       _emailController.text = found.email ?? '';
       _phoneController.text = found.phone ?? '';
+      _clearBankControllers();
+      for (final account in found.bankAccounts) {
+        final entry = BankAccountControllers.fromAccount(account);
+        entry.bankNameController.addListener(_onFormChanged);
+        entry.accountNumberController.addListener(_onFormChanged);
+        _bankAccountControllers.add(entry);
+      }
 
       setState(() {
         _isLoadingInitial = false;
@@ -156,6 +190,7 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
     _nameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
+    _clearBankControllers();
     super.dispose();
   }
 
@@ -222,6 +257,17 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
     if (_validatePhoneWithDuplicate(_phoneController.text, friends) != null) {
       return false;
     }
+    for (final entry in _bankAccountControllers) {
+      if (Validators.validateBankName(entry.bankNameController.text) != null) {
+        return false;
+      }
+      if (Validators.validateAccountNumber(
+            entry.accountNumberController.text,
+          ) !=
+          null) {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -249,6 +295,9 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
       final trimmedName = _nameController.text.trim();
       final trimmedEmail = _emailController.text.trim();
       final trimmedPhone = _phoneController.text.trim();
+      final bankAccounts = _bankAccountControllers
+          .map((c) => c.toBankAccount())
+          .toList();
 
       final isEditing = _effectiveFriendId != null && _originalFriend != null;
 
@@ -260,6 +309,7 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
           email: trimmedEmail.isEmpty ? null : trimmedEmail,
           phone: trimmedPhone.isEmpty ? null : trimmedPhone,
           avatarUrl: existing.avatarUrl,
+          bankAccounts: bankAccounts,
           createdAt: existing.createdAt,
         );
         await ref
@@ -271,6 +321,7 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
           name: trimmedName,
           email: trimmedEmail.isEmpty ? null : trimmedEmail,
           phone: trimmedPhone.isEmpty ? null : trimmedPhone,
+          bankAccounts: bankAccounts,
           createdAt: DateTime.now(),
         );
         await ref.read(friendsListProvider.notifier).addFriend(newFriend);
@@ -467,6 +518,14 @@ class _AddFriendViewState extends ConsumerState<AddFriendView> {
                       ),
                       validator: (val) =>
                           _validatePhoneWithDuplicate(val, friends),
+                    ),
+                    const SizedBox(height: 20),
+                    BankAccountsEditor(
+                      controllers: _bankAccountControllers,
+                      onAddAccount: _addBankAccount,
+                      onRemoveAccount: _removeBankAccount,
+                      title: 'Bank Accounts (Optional)',
+                      subtitle: 'Save bank name & account numbers to use when settling amounts you owe.',
                     ),
                     const SizedBox(height: 28),
                     AppButton(

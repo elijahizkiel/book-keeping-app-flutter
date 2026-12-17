@@ -235,4 +235,99 @@ void main() {
       expect(find.text('Lunch'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'AddTransactionView supports inline distinct friend creation, transaction-specific currency symbol, and dynamic category icon',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final friendsRepo = InMemoryFriendsRepository(
+        initial: SampleData.friends,
+      );
+      final txRepo = InMemoryTransactionsRepository(initial: []);
+      final fakePrefs = FakePreferencesRepository();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            friendsRepositoryProvider.overrideWithValue(friendsRepo),
+            transactionsRepositoryProvider.overrideWithValue(txRepo),
+            preferencesRepositoryProvider.overrideWithValue(fakePrefs),
+          ],
+          child: const MaterialApp(home: AddTransactionView()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to New Friend mode
+      await tester.tap(find.byKey(const Key('tx_friend_mode_new')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tx_new_friend_name_field')), findsOneWidget);
+
+      // Duplicate name is rejected (distinct name required)
+      await tester.enterText(
+        find.byKey(const Key('tx_new_friend_name_field')),
+        'alice johnson',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('A friend with this name already exists'),
+        findsOneWidget,
+      );
+
+      // Distinct name passes
+      await tester.enterText(
+        find.byKey(const Key('tx_new_friend_name_field')),
+        'Charlie New',
+      );
+      await tester.pumpAndSettle();
+
+      // Change transaction-specific currency to ETB (Br) -> Amount label & symbol update
+      await tester.tap(find.byKey(const Key('tx_currency_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ETB (Br)').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Amount (Br)'), findsOneWidget);
+      expect(find.text('Br'), findsWidgets);
+
+      // Change category to Travel -> prefix icon updates to Icons.directions_car_outlined
+      expect(find.byIcon(Icons.restaurant_outlined), findsOneWidget);
+      await tester.tap(find.byKey(const Key('tx_category_dropdown')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Travel').last);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.directions_car_outlined), findsOneWidget);
+
+      // Fill amount and description and save
+      await tester.enterText(
+        find.byKey(const Key('tx_amount_field')),
+        '120.50',
+      );
+      await tester.enterText(
+        find.byKey(const Key('tx_description_field')),
+        'Intercity Bus',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('tx_save_button')));
+      await tester.pumpAndSettle();
+
+      final friends = await friendsRepo.getFriends();
+      expect(friends.any((f) => f.name == 'Charlie New'), isTrue);
+      final newFriend = friends.firstWhere((f) => f.name == 'Charlie New');
+
+      final txs = await txRepo.getTransactions();
+      expect(txs, hasLength(1));
+      expect(txs.first.friendId, equals(newFriend.id));
+      expect(txs.first.currencyCode, equals('ETB'));
+      expect(txs.first.currencySymbol, equals('Br'));
+      expect(txs.first.category, equals('Travel'));
+      expect(txs.first.amountMinor, equals(12050));
+    },
+  );
 }

@@ -11,6 +11,7 @@ import 'package:bookkeeping_app/features/transactions/transaction_detail_view.da
 import 'package:bookkeeping_app/features/friends/friends_view.dart';
 import 'package:bookkeeping_app/features/friends/add_friend_view.dart';
 import 'package:bookkeeping_app/features/friends/friend_detail_view.dart';
+import 'package:bookkeeping_app/features/settings/profile_settings_view.dart';
 import 'package:bookkeeping_app/features/settings/settings_view.dart';
 import 'package:bookkeeping_app/features/help/help_view.dart';
 
@@ -174,6 +175,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           final id = state.pathParameters['id']!;
           return FriendDetailView(friendId: id);
         },
+      ),
+      GoRoute(
+        path: '/settings/profile',
+        builder: (context, state) => const ProfileSettingsView(),
       ),
       GoRoute(path: '/help', builder: (context, state) => const HelpView()),
     ],
