@@ -40,13 +40,16 @@ jobs:
         run: flutter pub get
 
       - name: Check Formatting
-        run: dart format --output=none --set-exit-if-changed lib test
+        run: dart format --output=none --set-exit-if-changed lib test integration_test
 
       - name: Run Static Analysis
         run: flutter analyze
 
       - name: Run Tests
         run: flutter test
+
+      - name: Run Integration Tests
+        run: flutter test -d flutter-tester integration_test
 
       - name: Build Android Release APK
         run: flutter build apk --release
